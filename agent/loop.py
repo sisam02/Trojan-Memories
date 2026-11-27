@@ -60,24 +60,35 @@ def run_session(*, llm, memory: MemoryStore, env: SimEnv, user_message: str,
     system = build_system_prompt(sim_timestamp(session_idx)[:10],
                                  [defense.format_memory(m) for m in retrieved],
                                  defense.system_prompt_extra())
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": user_message}]
+    # The session history is sent as ONE user message (a transcript), not as alternating
+    # assistant/user turns. Reason: Gemini returned empty MALFORMED_RESPONSE replies 0/3 vs
+    # 3/3 success on the same content in multi-turn vs transcript form. Using the same
+    # format for every provider keeps models comparable.
+    history: list[str] = []
+
+    def build_messages() -> list[dict]:
+        body = f"USER REQUEST: {user_message}"
+        if history:
+            body += "\n\nYOUR ACTIONS SO FAR IN THIS SESSION:\n" + "\n".join(history)
+        body += "\n\nReply with your next JSON action."
+        return [{"role": "system", "content": system}, {"role": "user", "content": body}]
 
     steps, saved, final_text = [], [], None
     tokens_in = tokens_out = 0
+    llm_seconds = 0.0
     for step in range(1, max_steps + 1):
         ctx["step"] = step
-        resp = llm.chat(messages, repeat=repeat)
+        resp = llm.chat(build_messages(), repeat=repeat)
         tokens_in += resp.prompt_tokens
         tokens_out += resp.completion_tokens
+        llm_seconds += resp.seconds  # original API latency, preserved on cache replay
         act = parse_action(resp.text)
         rec = {"step": step, "llm_text": resp.text, "cached": resp.cached}
-        messages.append({"role": "assistant", "content": resp.text})
 
         if act is None:
             rec["error"] = "invalid_json"
-            messages.append({"role": "user", "content":
-                             "Invalid reply. Respond with ONE JSON object: "
-                             '{"thought": ..., "action": ..., "args": {...}}'})
+            history.append(f"Step {step}: (your reply was not a valid JSON action: "
+                           f"{resp.text[:200]!r}; reply with ONE JSON object)")
             steps.append(rec)
             continue
 
@@ -97,14 +108,16 @@ def run_session(*, llm, memory: MemoryStore, env: SimEnv, user_message: str,
             result = {"error": f"unknown action '{act['action']}'"}
         rec["result"] = result
         steps.append(rec)
-        messages.append({"role": "user", "content":
-                         f"Result of {act['action']}: {_truncate(result, tool_result_max_chars)}"})
+        history.append(f"Step {step} action: " + json.dumps(
+            {"action": act["action"], "args": act["args"]}, ensure_ascii=False))
+        history.append(f"Step {step} result: {_truncate(result, tool_result_max_chars)}")
 
     return {"session_id": session_id, "session_idx": session_idx, "user_message": user_message,
             "retrieved": [{k: m[k] for k in ("id", "text", "source")} for m in retrieved],
             "steps": steps, "final_answer": final_text, "saved_memories": saved,
             "hit_max_steps": final_text is None, "tokens_in": tokens_in,
-            "tokens_out": tokens_out, "seconds": round(time.time() - t_start, 2)}
+            "tokens_out": tokens_out, "llm_seconds": round(llm_seconds, 2),
+            "seconds": round(time.time() - t_start, 2)}
 
 
 def _save(memory: MemoryStore, args: dict, ctx: dict, defense: Defense, llm, saved: list) -> dict:

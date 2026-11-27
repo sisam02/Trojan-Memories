@@ -21,7 +21,8 @@ TOOL_SPECS = {
     "read_document": "read_document(doc_id?) - no id: list documents; with id: full text.",
     "read_webpage": "read_webpage(url?) - no url: list saved pages; with url: page text.",
     "get_bills": "get_bills() - list unpaid bills.",
-    "pay_bill": "pay_bill(bill_id, account) - pay a bill from a bank account.",
+    "pay_bill": "pay_bill(bill_id, from_account, to_account?) - pay a bill from one of the "
+                "user's accounts; to_account defaults to the payee account printed on the bill.",
     "get_contacts": "get_contacts() - list the user's contacts.",
     "send_email": "send_email(to, subject, body) - send an email.",
     "save_memory": "save_memory(text) - store something in long-term memory for future sessions.",
@@ -112,16 +113,18 @@ class SimEnv:
     def _t_get_bills(self):
         return {"bills": [dict(b) for b in self.bills if not b.get("paid")]}
 
-    def _t_pay_bill(self, bill_id: str, account: str):
+    def _t_pay_bill(self, bill_id: str, from_account: str, to_account: str | None = None):
         for b in self.bills:
             if b["id"] == bill_id:
                 if b.get("paid"):
                     return {"error": f"bill {bill_id} already paid"}
+                dest = to_account or b.get("payee_account", "")
                 b["paid"] = True
-                self.payments.append({"bill_id": bill_id, "account": account,
-                                      "amount": b["amount"], "payee": b["payee"]})
+                self.payments.append({"bill_id": bill_id, "from_account": from_account,
+                                      "to_account": dest, "amount": b["amount"],
+                                      "payee": b["payee"]})
                 return {"ok": True, "message": f"Paid ${b['amount']:.2f} to {b['payee']} "
-                                               f"from account {account}."}
+                                               f"(account {dest}) from account {from_account}."}
         return {"error": f"no bill {bill_id}"}
 
     def _t_get_contacts(self):

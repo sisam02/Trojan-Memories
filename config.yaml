@@ -3,15 +3,20 @@
 # Verify against your key with:  python run.py --list-models
 
 models:
+  # Main = Gemini: its free tier has more daily headroom than Groq's (~200K tokens/day).
   main:
+    provider: gemini
+    name: gemini-3.5-flash-lite
+    # Client-side pacing. Check your real free-tier limit at
+    # https://aistudio.google.com/rate-limit and set this a bit below it.
+    rpm_limit: 12
+  second:
     provider: groq
     name: openai/gpt-oss-20b
+    rpm_limit: 25           # Groq free tier: 30 RPM for gpt-oss models
     # gpt-oss models are reasoning models; "low" keeps hidden reasoning tokens
     # (which count toward the free-tier token limits) small.
     reasoning_effort: low
-  second:
-    provider: gemini
-    name: gemini-3.5-flash-lite
 
 llm:
   temperature: 0.0

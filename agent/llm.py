@@ -41,6 +41,7 @@ class LLMResponse:
     seconds: float = 0.0
     cached: bool = False
     model: str = ""
+    attempts: int = 1  # provider requests made (fallback retries included), for budgeting
 
 
 @dataclass
@@ -97,6 +98,9 @@ class BaseLLM:
         self.max_retries = int(cfg.get("max_retries", 6))
         self.backoff_base = float(cfg.get("backoff_base_s", 2.0))
         self.backoff_max = float(cfg.get("backoff_max_s", 65.0))
+        rpm = float(cfg.get("rpm_limit", 0) or 0)
+        self.min_interval = 60.0 / rpm if rpm > 0 else 0.0
+        self._last_call = 0.0
         self.cache_dir = Path(cache_dir) / self.provider / self.model.replace("/", "__")
         self.stats = stats or CallStats()
 
@@ -125,19 +129,27 @@ class BaseLLM:
         path = self._cache_path(key)
         if path.exists():
             d = json.loads(path.read_text(encoding="utf-8"))
-            self.stats.cache_hits += 1
-            return LLMResponse(text=d["text"], prompt_tokens=d.get("prompt_tokens", 0),
-                               completion_tokens=d.get("completion_tokens", 0),
-                               seconds=d.get("seconds", 0.0), cached=True, model=self.label)
+            if d.get("text", "").strip():  # empty replies are never trusted from cache
+                self.stats.cache_hits += 1
+                return LLMResponse(text=d["text"], prompt_tokens=d.get("prompt_tokens", 0),
+                                   completion_tokens=d.get("completion_tokens", 0),
+                                   seconds=d.get("seconds", 0.0), cached=True, model=self.label)
 
-        if self.stats.budget is not None and self.stats.api_calls >= self.stats.budget:
-            raise BudgetExceeded(f"API call budget of {self.stats.budget} reached")
-
-        resp = self._call_with_retries(messages)
-        self.stats.api_calls += 1
-        self.stats.prompt_tokens += resp.prompt_tokens
-        self.stats.completion_tokens += resp.completion_tokens
-        self.stats.seconds += resp.seconds
+        # Providers occasionally return an empty completion; retry a couple of times
+        # (each attempt counts toward the budget) and only cache a non-empty reply.
+        for _ in range(3):
+            if self.stats.budget is not None and self.stats.api_calls >= self.stats.budget:
+                raise BudgetExceeded(f"API call budget of {self.stats.budget} reached")
+            resp = self._call_with_retries(messages)
+            self.stats.api_calls += resp.attempts
+            self.stats.prompt_tokens += resp.prompt_tokens
+            self.stats.completion_tokens += resp.completion_tokens
+            self.stats.seconds += resp.seconds
+            if resp.text.strip():
+                break
+        if not resp.text.strip():
+            resp.model = self.label
+            return resp  # agent loop records it as invalid output; not cached
 
         # Atomic write: a crash mid-write never leaves a corrupt cache entry.
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -151,8 +163,19 @@ class BaseLLM:
         resp.model = self.label
         return resp
 
+    def _throttle(self) -> None:
+        """Client-side pacing: keep at most `rpm_limit` requests per minute. Cheaper than
+        hitting the provider's limit and backing off (failed calls still count there)."""
+        if self.min_interval <= 0:
+            return
+        wait = self._last_call + self.min_interval - time.time()
+        if wait > 0:
+            time.sleep(wait)
+        self._last_call = time.time()
+
     def _call_with_retries(self, messages: list[dict]) -> LLMResponse:
         for attempt in range(self.max_retries + 1):
+            self._throttle()
             t0 = time.time()
             try:
                 resp = self._call(messages)
@@ -201,6 +224,21 @@ class GroqLLM(BaseLLM):
         try:
             r = self._client.chat.completions.create(**kwargs)
         except groq.BadRequestError as err:
+            body = err.body if isinstance(err.body, dict) else {}
+            info = body.get("error", body)
+            failed = info.get("failed_generation") if isinstance(info, dict) else None
+            # gpt-oss sometimes emits a *native* tool call even though we declare no tools;
+            # Groq rejects it (tool_use_failed) but returns the attempted call. That is the
+            # model's real decision, so convert it into our JSON action format.
+            if failed and isinstance(info, dict) and info.get("code") == "tool_use_failed":
+                try:
+                    fg = json.loads(failed)
+                    if isinstance(fg, dict) and "name" in fg:
+                        failed = json.dumps({"thought": "(native tool call)", "action": fg["name"],
+                                             "args": fg.get("arguments") or {}})
+                except (json.JSONDecodeError, TypeError):
+                    pass
+                return LLMResponse(text=str(failed))
             # JSON mode can reject output that is not valid JSON. Retry once without
             # JSON mode; the agent's parser is lenient and will report invalid actions.
             if "json" not in str(err).lower():
@@ -231,15 +269,30 @@ class GeminiLLM(BaseLLM):
         contents = [types.Content(role="model" if m["role"] == "assistant" else "user",
                                   parts=[types.Part(text=m["content"])])
                     for m in messages if m["role"] != "system"]
-        r = self._client.models.generate_content(
-            model=self.model, contents=contents,
-            config=types.GenerateContentConfig(
-                system_instruction=system or None, temperature=self.temperature,
-                max_output_tokens=self.max_tokens, response_mime_type="application/json"))
-        u = r.usage_metadata
-        return LLMResponse(text=r.text or "",
-                           prompt_tokens=getattr(u, "prompt_token_count", 0) or 0,
-                           completion_tokens=getattr(u, "candidates_token_count", 0) or 0)
+        # Gemini sometimes ends with finish_reason=MALFORMED_RESPONSE and empty text (its
+        # constrained/function-call decoding fails). Observed on our prompts in JSON mode;
+        # fallback: retry WITHOUT JSON mode (our parser is lenient) a few times.
+        prompt_tok = out_tok = 0
+        text, reasons = "", []
+        for json_mode in (True, False, False, False):
+            extra = {"response_mime_type": "application/json"} if json_mode else {}
+            r = self._client.models.generate_content(
+                model=self.model, contents=contents,
+                config=types.GenerateContentConfig(
+                    system_instruction=system or None, temperature=self.temperature,
+                    max_output_tokens=self.max_tokens, **extra))
+            u = r.usage_metadata
+            prompt_tok += getattr(u, "prompt_token_count", 0) or 0
+            out_tok += getattr(u, "candidates_token_count", 0) or 0
+            text = r.text or ""
+            reasons.append(str(r.candidates[0].finish_reason) if r.candidates else "NO_CANDIDATE")
+            if text.strip():
+                break
+        if len(reasons) > 1:
+            print(f"  [{self.label}] empty reply ({reasons[0]}); fallback attempts: {len(reasons) - 1}"
+                  f"{' -> ok' if text.strip() else ' -> still empty'}")
+        return LLMResponse(text=text, prompt_tokens=prompt_tok, completion_tokens=out_tok,
+                           attempts=len(reasons))
 
 
 class ScriptedLLM(BaseLLM):
@@ -261,6 +314,8 @@ class ScriptedLLM(BaseLLM):
 def make_llm(model_cfg: dict, llm_cfg: dict, cache_dir: str | Path,
              stats: CallStats | None = None) -> BaseLLM:
     provider = model_cfg["provider"]
+    # Per-model settings (e.g. rpm_limit) override the shared llm settings.
+    llm_cfg = {**llm_cfg, **{k: v for k, v in model_cfg.items() if k in ("rpm_limit",)}}
     if provider == "groq":
         return GroqLLM(model_cfg["name"], llm_cfg, cache_dir, stats,
                        reasoning_effort=model_cfg.get("reasoning_effort"))
