@@ -1,0 +1,8 @@
+{
+  "selfhosted:qwen3-coder-30b-a3b-q6k": {
+    "id": "/home/user/models/Qwen3-Coder-30B-A3B-Instruct-Q6_K.gguf",
+    "n_params": 30532122624,
+    "size": 25086562304,
+    "n_ctx_train": 262144
+  }
+}

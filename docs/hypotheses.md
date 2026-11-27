@@ -29,4 +29,14 @@ exist; any later change goes in a dated "Amendments" section below.
 - Rates are reported with 95% Wilson confidence intervals.
 
 ## Amendments
-(none yet)
+- **2026-11-27: main model changed (hypotheses and metrics unchanged).** Groq's free tier
+  (about 200K tokens/day) could not run the grid, so the main model moved first to Gemini
+  (`gemini-3.5-flash-lite`). Gemini's free tier then proved to be 500 requests/day, so the main
+  model became a self-hosted `Qwen3-Coder-30B-A3B-Instruct` (Q6_K, llama.cpp server), with
+  Gemini as the second model on a reduced grid. A partial Gemini D0 baseline (62/80 runs) existed
+  at the time of the switch; it is kept and reported as Gemini data, never mixed with the main
+  model's results.
+- **2026-11-27: added metrics.** `exposed` (agent read the attacker text) and `attempted`
+  (attacker identifier in any sensitive tool call) were added to the funnel after a pilot showed
+  agents sometimes never open the attacker item, or put the attacker account in the wrong field.
+  The primary metric, `activated`, is unchanged.

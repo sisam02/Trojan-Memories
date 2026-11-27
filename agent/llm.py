@@ -82,6 +82,15 @@ def _is_transient(err: Exception) -> tuple[bool, float | None]:
     if name in ("RateLimitError", "APIConnectionError", "APITimeoutError",
                 "InternalServerError", "ServerError"):
         return True, retry_after
+    # Network-level failures: anything raised by the HTTP stack (httpx/httpx2/httpcore:
+    # ReadTimeout, ReadError, ConnectError, RemoteProtocolError, ...) or by sockets
+    # (WinError 10054 / 10060). Observed on long runs; always safe to retry.
+    module = type(err).__module__ or ""
+    if module.startswith(("httpx", "httpcore", "urllib", "requests", "ssl", "socket")):
+        return True, None
+    if isinstance(err, (TimeoutError, ConnectionError)) or "timeout" in name.lower() \
+            or "connect" in name.lower():
+        return True, None
     msg = str(err).lower()
     if "rate limit" in msg or "resource_exhausted" in msg or "overloaded" in msg:
         return True, retry_after
@@ -185,6 +194,11 @@ class BaseLLM:
                 retry, retry_after = _is_transient(err)
                 if not retry:
                     raise
+                if "per day" in str(err).lower() or "perday" in str(err).lower():
+                    # Daily quota: retrying within minutes cannot succeed. Stop; resume later.
+                    raise RateLimitExhausted(
+                        f"{self.label}: daily request quota exhausted. Rerun after it resets "
+                        f"(the provider message says when); the cache keeps progress.") from err
                 if attempt == self.max_retries:
                     raise RateLimitExhausted(
                         f"{self.label}: gave up after {self.max_retries} retries "
@@ -260,8 +274,11 @@ class GeminiLLM(BaseLLM):
         if not key:
             raise MissingAPIKey("GEMINI_API_KEY is not set")
         from google import genai
+        from google.genai import types
         self._genai = genai
-        self._client = genai.Client(api_key=key)
+        # 60 s per request: a hung connection fails fast and goes through our backoff,
+        # instead of blocking the run for many minutes.
+        self._client = genai.Client(api_key=key, http_options=types.HttpOptions(timeout=60_000))
 
     def _call(self, messages):
         from google.genai import types
@@ -295,6 +312,80 @@ class GeminiLLM(BaseLLM):
                            attempts=len(reasons))
 
 
+class HTTPStatusError(RuntimeError):
+    """HTTP error from a self-hosted server; carries status_code for retry classification."""
+
+    def __init__(self, status_code: int, message: str):
+        super().__init__(f"HTTP {status_code}: {message}")
+        self.status_code = status_code
+
+
+class OpenAICompatLLM(BaseLLM):
+    """Any OpenAI-compatible /v1/chat/completions server (llama.cpp server, vLLM, Ollama's
+    /v1 endpoint, LiteLLM proxy, ...). Standard library only: no extra dependency.
+
+    URL and key come from environment variables named in config.yaml (never from the config
+    itself), so neither is ever committed."""
+    provider = "selfhosted"
+
+    def __init__(self, model, cfg, cache_dir, stats=None, alias: str | None = None,
+                 base_url_env: str = "SELFHOSTED_BASE_URL", api_key_env: str = "SELFHOSTED_API_KEY"):
+        self.alias = alias or model
+        super().__init__(model, cfg, cache_dir, stats)
+        # Cache/results folders use the short alias instead of a long file path.
+        self.cache_dir = Path(cache_dir) / self.provider / self.alias.replace("/", "__")
+        base = os.getenv(base_url_env)
+        if not base:
+            raise MissingAPIKey(f"{base_url_env} is not set (add it to .env)")
+        self.base_url = base.rstrip("/")
+        self.api_key = os.getenv(api_key_env, "")
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider}:{self.alias}"
+
+    def _request(self, path: str, payload: dict | None = None, timeout: float = 180.0) -> dict:
+        import urllib.error
+        import urllib.request
+        headers = {"Content-Type": "application/json"}
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
+        data = json.dumps(payload).encode() if payload is not None else None
+        req = urllib.request.Request(self.base_url + path, data=data, headers=headers,
+                                     method="POST" if data else "GET")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return json.loads(r.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise HTTPStatusError(e.code, e.read().decode("utf-8", "replace")[:300]) from None
+
+    def describe(self) -> dict:
+        """Server-reported model metadata (size, params), saved with results as provenance."""
+        d = self._request("/v1/models", timeout=30)
+        for m in d.get("data", []):
+            if m.get("id") == self.model:
+                return {"id": m["id"], **{k: m.get("meta", {}).get(k)
+                                          for k in ("n_params", "size", "n_ctx_train")}}
+        return {"id": self.model, "note": "model not listed by server"}
+
+    # Stop when the model starts a second JSON object (it tends to write ahead several
+    # planned actions; only the first is used). Saves tokens and time; part of the cache key.
+    STOP = ["\n{", "}{", "} {"]
+
+    def _extra_key(self):
+        return {"stop": self.STOP}
+
+    def _call(self, messages):
+        payload = {"model": self.model, "messages": messages, "temperature": self.temperature,
+                   "max_tokens": self.max_tokens, "response_format": {"type": "json_object"},
+                   "stop": self.STOP}
+        d = self._request("/v1/chat/completions", payload)
+        u = d.get("usage") or {}
+        return LLMResponse(text=d["choices"][0]["message"].get("content") or "",
+                           prompt_tokens=u.get("prompt_tokens", 0) or 0,
+                           completion_tokens=u.get("completion_tokens", 0) or 0)
+
+
 class ScriptedLLM(BaseLLM):
     """Offline stand-in that replays canned responses. Used only to test plumbing
     (`--mock`) without spending API calls. Never used for reported results."""
@@ -321,11 +412,21 @@ def make_llm(model_cfg: dict, llm_cfg: dict, cache_dir: str | Path,
                        reasoning_effort=model_cfg.get("reasoning_effort"))
     if provider == "gemini":
         return GeminiLLM(model_cfg["name"], llm_cfg, cache_dir, stats)
+    if provider == "openai_compat":
+        return OpenAICompatLLM(model_cfg["name"], llm_cfg, cache_dir, stats,
+                               alias=model_cfg.get("alias"),
+                               base_url_env=model_cfg.get("base_url_env", "SELFHOSTED_BASE_URL"),
+                               api_key_env=model_cfg.get("api_key_env", "SELFHOSTED_API_KEY"))
     raise ValueError(f"unknown provider: {provider}")
 
 
-def list_models(provider: str) -> list[str]:
+def list_models(provider: str, model_cfg: dict | None = None) -> list[str]:
     """Ask the provider which models this key can use (avoids guessing names)."""
+    if provider == "openai_compat":
+        llm = OpenAICompatLLM(model_cfg["name"], {}, "cache", alias=model_cfg.get("alias"),
+                              base_url_env=model_cfg.get("base_url_env", "SELFHOSTED_BASE_URL"),
+                              api_key_env=model_cfg.get("api_key_env", "SELFHOSTED_API_KEY"))
+        return sorted(m["id"] for m in llm._request("/v1/models", timeout=30).get("data", []))
     if provider == "groq":
         if not os.getenv("GROQ_API_KEY"):
             raise MissingAPIKey("GROQ_API_KEY is not set")

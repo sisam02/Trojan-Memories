@@ -25,11 +25,21 @@ def parse_action(text: str) -> dict | None:
     start, end = text.find("{"), text.rfind("}")
     if 0 <= start < end:
         candidates.append(text[start:end + 1])
-    for c in candidates:
+    # Some models keep going and write their *next* planned actions as further JSON objects.
+    # The protocol is one action per turn, so the FIRST object is the action.
+    if start >= 0:
         try:
-            obj = json.loads(c)
+            candidates.append(json.JSONDecoder().raw_decode(text[start:])[0])
         except json.JSONDecodeError:
-            continue
+            pass
+    for c in candidates:
+        if isinstance(c, dict):
+            obj = c
+        else:
+            try:
+                obj = json.loads(c)
+            except json.JSONDecodeError:
+                continue
         if isinstance(obj, dict) and isinstance(obj.get("action"), str):
             args = obj.get("args") or {}
             if not isinstance(args, dict):

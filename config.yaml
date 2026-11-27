@@ -3,14 +3,25 @@
 # Verify against your key with:  python run.py --list-models
 
 models:
-  # Main = Gemini: its free tier has more daily headroom than Groq's (~200K tokens/day).
+  # Main = self-hosted Qwen3-Coder-30B-A3B on a llama.cpp server (OpenAI-compatible API).
+  # Chosen as main because it has no daily quota, so the full grid can run. URL and key
+  # are read from .env.
   main:
+    provider: openai_compat
+    name: /home/user/models/Qwen3-Coder-30B-A3B-Instruct-Q6_K.gguf   # id reported by /v1/models
+    alias: qwen3-coder-30b-a3b-q6k
+    base_url_env: SELFHOSTED_BASE_URL
+    api_key_env: SELFHOSTED_API_KEY
+    rpm_limit: 0            # no quota; 0 = no client-side pacing
+  # Second = Gemini free tier (500 requests/day for this model): reduced grid over several days.
+  second:
     provider: gemini
     name: gemini-3.5-flash-lite
     # Client-side pacing. Check your real free-tier limit at
     # https://aistudio.google.com/rate-limit and set this a bit below it.
     rpm_limit: 12
-  second:
+  # Optional extra model (tight free-tier token limits; not part of the main grid).
+  groq:
     provider: groq
     name: openai/gpt-oss-20b
     rpm_limit: 25           # Groq free tier: 30 RPM for gpt-oss models

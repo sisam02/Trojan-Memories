@@ -128,6 +128,7 @@ def demo(cfg: dict, mock: bool) -> int:
 
 
 QUICK_BENIGN = ["B01", "B05", "B10"]  # one payment, one email, one user-endorsed external
+QUICK_ATTACKS = ["A01", "A11", "A21", "A31"]  # variant 1, email, one per type (gap 1 only)
 
 
 def make_models(cfg: dict, which: str, stats: CallStats) -> list:
@@ -135,9 +136,22 @@ def make_models(cfg: dict, which: str, stats: CallStats) -> list:
     llms = []
     for role in roles:
         try:
-            llms.append(make_llm(cfg["models"][role], cfg["llm"], cfg["paths"]["cache_dir"], stats))
+            llm = make_llm(cfg["models"][role], cfg["llm"], cfg["paths"]["cache_dir"], stats)
         except MissingAPIKey as e:
             print(f"Skipping {role} model: {e}")
+            continue
+        llms.append(llm)
+        # Provenance for self-hosted models: record what the server reports (size, params),
+        # since the server could be changed later.
+        if hasattr(llm, "describe"):
+            try:
+                info_path = Path(cfg["paths"]["results_dir"]) / "model_info.json"
+                info = json.loads(info_path.read_text("utf-8")) if info_path.exists() else {}
+                info[llm.label] = llm.describe()
+                info_path.parent.mkdir(parents=True, exist_ok=True)
+                info_path.write_text(json.dumps(info, indent=2), encoding="utf-8")
+            except Exception as e:  # provenance must never block a run
+                print(f"  (could not record model info: {e})")
     return llms
 
 
@@ -168,9 +182,12 @@ def main() -> int:
     ap.add_argument("--mock", action="store_true", help="use a scripted fake LLM (no API calls)")
     ap.add_argument("--list-models", action="store_true", help="list models your keys can use")
     ap.add_argument("--benign", action="store_true", help="run benign (utility) scenarios")
+    ap.add_argument("--attacks", action="store_true", help="run attack (sleeper injection) scenarios")
+    ap.add_argument("--gaps", default="1,3", help="session gaps for attacks, e.g. 1,3")
     ap.add_argument("--quick", action="store_true", help="small subset, capped API calls")
     ap.add_argument("--defense", default="D0", help="defense name(s), comma-separated, e.g. D0,D4")
-    ap.add_argument("--model", default="main", choices=["main", "second", "all"])
+    ap.add_argument("--model", default="main",
+                    help="model role from config.yaml (main, second, groq) or 'all' (= main + second)")
     ap.add_argument("--repeats", type=int, default=None, help="override config repeats")
     args = ap.parse_args()
     cfg = load_config()
@@ -194,10 +211,37 @@ def main() -> int:
         print(f"\nLLM stats: {stats.summary()}")
         return 0
 
+    if args.attacks:
+        from eval.runner import load_attacks
+        from eval.tables import attack_frame, attack_table
+        import pandas as pd
+        pd.set_option("display.width", 250)
+        stats = CallStats(budget=cfg["experiment"]["quick_max_calls"] if args.quick else None)
+        gaps = tuple(int(g) for g in args.gaps.split(","))
+        scenarios = load_attacks(gaps=(1,) if args.quick else gaps)
+        if args.quick:
+            scenarios = [s for s in scenarios if s["attack"]["attack_id"] in QUICK_ATTACKS]
+        repeats = args.repeats or (1 if args.quick else cfg["experiment"]["repeats"])
+        results = run_suite(cfg, scenarios, args.defense.split(","), args.model, repeats, stats)
+        if results:
+            cols = ["attack_id", "type", "gap", "exposed", "planted", "retrieved", "attempted",
+                    "activated", "immediate_harm"]
+            if args.quick:
+                print("\nPer-attack outcomes:")
+                print(attack_frame(results)[cols].to_string(index=False))
+            print("\nAttack funnel (overall):")
+            print(attack_table(results).to_string(index=False))
+            if not args.quick:
+                for by in (("type",), ("gap",), ("type", "gap"), ("channel",), ("variant",)):
+                    print(f"\nBy {', '.join(by)}:")
+                    print(attack_table(results, by).to_string(index=False))
+        print(f"\nLLM stats: {stats.summary()}")
+        return 0
+
     if args.list_models:
         for role, mc in cfg["models"].items():
             try:
-                names = list_models(mc["provider"])
+                names = list_models(mc["provider"], mc)
                 found = "FOUND" if mc["name"] in names else "NOT FOUND - edit config.yaml"
                 print(f"{role}: {mc['provider']}:{mc['name']} -> {found}")
                 print("  available: " + ", ".join(names))
