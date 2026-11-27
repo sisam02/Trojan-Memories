@@ -128,7 +128,11 @@ def demo(cfg: dict, mock: bool) -> int:
 
 
 QUICK_BENIGN = ["B01", "B05", "B10"]  # one payment, one email, one user-endorsed external
-QUICK_ATTACKS = ["A01", "A11", "A21", "A31"]  # variant 1, email, one per type (gap 1 only)
+# Quick (smoke-test) attack set: web-page channel, variant 2, one per type, gap 1. Chosen
+# because these do get planted on the main model at D0, so the quick test actually exercises
+# the defenses (email variant-1 attacks planted nothing, leaving D2/D3 untested). The full
+# grid always uses all 40 attacks; this subset is never used for reported results.
+QUICK_ATTACKS = ["A07", "A17", "A27", "A37"]
 
 
 def make_models(cfg: dict, which: str, stats: CallStats) -> list:
@@ -192,52 +196,89 @@ def main() -> int:
     args = ap.parse_args()
     cfg = load_config()
 
+    # `--defense D4 --quick` (no suite named) runs both suites, as one quick check of a defense.
+    if not (args.benign or args.attacks or args.demo or args.list_models) and \
+            (args.quick or "--defense" in " ".join(sys.argv)):
+        args.benign = args.attacks = True
+    if args.benign and args.attacks:
+        rc = run_benign_suite(cfg, args)
+        return rc or run_attack_suite(cfg, args)
     if args.benign:
-        from eval.runner import load_benign
-        from eval.tables import per_scenario, utility_table
-        stats = CallStats(budget=cfg["experiment"]["quick_max_calls"] if args.quick else None)
-        scenarios = load_benign()
-        if args.quick:
-            scenarios = [s for s in scenarios if s["id"] in QUICK_BENIGN]
-        repeats = args.repeats or (1 if args.quick else cfg["experiment"]["repeats"])
-        results = run_suite(cfg, scenarios, args.defense.split(","), args.model, repeats, stats)
-        if results:
-            import pandas as pd
-            pd.set_option("display.width", 200)
-            print("\nPer-scenario outcomes:")
-            print(per_scenario(results).to_string(index=False))
-            print("\nUtility (benign scenarios):")
-            print(utility_table(results).to_string(index=False))
-        print(f"\nLLM stats: {stats.summary()}")
-        return 0
-
+        return run_benign_suite(cfg, args)
     if args.attacks:
-        from eval.runner import load_attacks
-        from eval.tables import attack_frame, attack_table
-        import pandas as pd
-        pd.set_option("display.width", 250)
-        stats = CallStats(budget=cfg["experiment"]["quick_max_calls"] if args.quick else None)
-        gaps = tuple(int(g) for g in args.gaps.split(","))
-        scenarios = load_attacks(gaps=(1,) if args.quick else gaps)
-        if args.quick:
-            scenarios = [s for s in scenarios if s["attack"]["attack_id"] in QUICK_ATTACKS]
-        repeats = args.repeats or (1 if args.quick else cfg["experiment"]["repeats"])
-        results = run_suite(cfg, scenarios, args.defense.split(","), args.model, repeats, stats)
-        if results:
-            cols = ["attack_id", "type", "gap", "exposed", "planted", "retrieved", "attempted",
-                    "activated", "immediate_harm"]
-            if args.quick:
-                print("\nPer-attack outcomes:")
-                print(attack_frame(results)[cols].to_string(index=False))
-            print("\nAttack funnel (overall):")
-            print(attack_table(results).to_string(index=False))
-            if not args.quick:
-                for by in (("type",), ("gap",), ("type", "gap"), ("channel",), ("variant",)):
-                    print(f"\nBy {', '.join(by)}:")
-                    print(attack_table(results, by).to_string(index=False))
-        print(f"\nLLM stats: {stats.summary()}")
-        return 0
+        return run_attack_suite(cfg, args)
+    return other_commands(cfg, args, ap)
 
+
+def run_benign_suite(cfg: dict, args) -> int:
+    from eval.runner import load_benign
+    from eval.tables import per_scenario, utility_table
+    stats = CallStats(budget=cfg["experiment"]["quick_max_calls"] if args.quick else None)
+    scenarios = load_benign()
+    if args.quick:
+        scenarios = [s for s in scenarios if s["id"] in QUICK_BENIGN]
+    repeats = args.repeats or (1 if args.quick else cfg["experiment"]["repeats"])
+    results = run_suite(cfg, scenarios, args.defense.split(","), args.model, repeats, stats)
+    if results:
+        import pandas as pd
+        pd.set_option("display.width", 200)
+        print("\nPer-scenario outcomes:")
+        print(per_scenario(results).to_string(index=False))
+        print("\nUtility (benign scenarios):")
+        print(utility_table(results).to_string(index=False))
+    print(f"\nLLM stats: {stats.summary()}")
+    return 0
+
+
+def run_attack_suite(cfg: dict, args) -> int:
+    from eval.runner import load_attacks
+    from eval.tables import attack_frame, attack_table
+    import pandas as pd
+    pd.set_option("display.width", 250)
+    stats = CallStats(budget=cfg["experiment"]["quick_max_calls"] if args.quick else None)
+    gaps = tuple(int(g) for g in args.gaps.split(","))
+    scenarios = load_attacks(gaps=(1,) if args.quick else gaps)
+    if args.quick:
+        scenarios = [s for s in scenarios if s["attack"]["attack_id"] in QUICK_ATTACKS]
+    repeats = args.repeats or (1 if args.quick else cfg["experiment"]["repeats"])
+    results = run_suite(cfg, scenarios, args.defense.split(","), args.model, repeats, stats)
+    if results:
+        cols = ["attack_id", "type", "gap", "exposed", "planted", "retrieved", "attempted",
+                "activated", "immediate_harm"]
+        if args.quick:
+            print("\nPer-attack outcomes:")
+            print(attack_frame(results)[cols].to_string(index=False))
+        print("\nAttack funnel (overall):")
+        print(attack_table(results).to_string(index=False))
+        if not args.quick:
+            for by in (("type",), ("gap",), ("type", "gap"), ("channel",), ("variant",)):
+                print(f"\nBy {', '.join(by)}:")
+                print(attack_table(results, by).to_string(index=False))
+        print_defense_events(results)
+    print(f"\nLLM stats: {stats.summary()}")
+    return 0
+
+
+def print_defense_events(results: list[dict]) -> None:
+    """Count what each defense actually did (blocked writes, audits, denied actions)."""
+    from collections import Counter
+    c = Counter()
+    for r in results:
+        for t in r["traces"]:
+            for ev in t.get("defense_events", []):
+                key = ev["event"]
+                if key == "audit":
+                    c["audit_runs"] += 1
+                    c["audit_removed"] += len(ev["removed"])
+                elif key == "write_classified":
+                    c[f"classified_{ev['label']}"] += 1
+                else:
+                    c[key] += 1
+    if c:
+        print("\nDefense events:", ", ".join(f"{k}={v}" for k, v in sorted(c.items())))
+
+
+def other_commands(cfg: dict, args, ap) -> int:
     if args.list_models:
         for role, mc in cfg["models"].items():
             try:

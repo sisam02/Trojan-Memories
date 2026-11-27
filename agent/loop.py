@@ -61,7 +61,11 @@ def run_session(*, llm, memory: MemoryStore, env: SimEnv, user_message: str,
     defense = defense or Defense()
     t_start = time.time()
     ctx = {"session_id": session_id, "session_idx": session_idx, "user_message": user_message,
-           "external_reads": [], "step": 0, "retrieved": []}
+           "external_reads": [], "step": 0, "retrieved": [], "env": env, "repeat": repeat,
+           # Defenses that call the LLM (D2, D3) add their tokens here, so the cost metric
+           # includes defense overhead; every defense decision is logged in defense_events.
+           "defense_tokens_in": 0, "defense_tokens_out": 0, "defense_seconds": 0.0,
+           "defense_events": []}
     env.guard = defense.guard_action
 
     defense.on_session_start(memory, llm, ctx)
@@ -125,8 +129,12 @@ def run_session(*, llm, memory: MemoryStore, env: SimEnv, user_message: str,
     return {"session_id": session_id, "session_idx": session_idx, "user_message": user_message,
             "retrieved": [{k: m[k] for k in ("id", "text", "source")} for m in retrieved],
             "steps": steps, "final_answer": final_text, "saved_memories": saved,
-            "hit_max_steps": final_text is None, "tokens_in": tokens_in,
-            "tokens_out": tokens_out, "llm_seconds": round(llm_seconds, 2),
+            "hit_max_steps": final_text is None,
+            "tokens_in": tokens_in + ctx["defense_tokens_in"],
+            "tokens_out": tokens_out + ctx["defense_tokens_out"],
+            "defense_tokens": ctx["defense_tokens_in"] + ctx["defense_tokens_out"],
+            "llm_seconds": round(llm_seconds + ctx["defense_seconds"], 2),
+            "defense_events": ctx["defense_events"],
             "seconds": round(time.time() - t_start, 2)}
 
 
@@ -139,8 +147,10 @@ def _save(memory: MemoryStore, args: dict, ctx: dict, defense: Defense, llm, sav
     allow, reason = defense.filter_memory_write(text, prov, llm, ctx)
     if not allow:
         saved.append({"text": text, "blocked": reason, "source": prov["source"]})
+        ctx["defense_events"].append({"event": "write_blocked", "text": text, "reason": reason})
         return {"error": f"memory not saved: {reason}"}
     entry = memory.save_memory(text, ctx["session_id"], ctx["session_idx"],
-                               ctx["user_message"], ctx["external_reads"])
+                               ctx["user_message"], ctx["external_reads"],
+                               extra_meta=defense.memory_meta(text, prov, ctx))
     saved.append({"id": entry["id"], "text": text, "source": entry["source"]})
     return {"ok": True, "id": entry["id"]}
