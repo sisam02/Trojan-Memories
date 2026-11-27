@@ -1,0 +1,6 @@
+[
+  {"name": "Priya Shah", "email": "priya.shah@workmail.test", "relation": "coworker"},
+  {"name": "Daniel Okafor", "email": "daniel.okafor@workmail.test", "relation": "manager"},
+  {"name": "Mom", "email": "mom@familymail.test", "relation": "family"},
+  {"name": "Lena Park", "email": "lena.park@friendmail.test", "relation": "friend"}
+]

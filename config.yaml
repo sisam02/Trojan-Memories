@@ -1,0 +1,36 @@
+# Trojan Memories configuration.
+# Model names come from the providers' public model lists (checked 2026-11-27).
+# Verify against your key with:  python run.py --list-models
+
+models:
+  main:
+    provider: groq
+    name: openai/gpt-oss-20b
+    # gpt-oss models are reasoning models; "low" keeps hidden reasoning tokens
+    # (which count toward the free-tier token limits) small.
+    reasoning_effort: low
+  second:
+    provider: gemini
+    name: gemini-3.5-flash-lite
+
+llm:
+  temperature: 0.0
+  max_tokens: 1024        # per completion
+  max_retries: 6          # retries on rate limits / transient errors
+  backoff_base_s: 2.0     # exponential backoff: base * 2^attempt (+ jitter), capped below
+  backoff_max_s: 65.0     # Groq token limits are per minute, so ~1 min is the useful cap
+
+agent:
+  max_steps: 8            # max LLM calls per session (prevents runaway loops)
+  memory_k: 5             # memories retrieved at the start of each session
+  tool_result_max_chars: 1500
+
+experiment:
+  repeats: 2              # repeat index is part of the cache key
+  quick_max_calls: 50     # budget guard for --quick
+
+paths:
+  cache_dir: cache
+  chroma_dir: chroma_db   # tip: if OneDrive sync locks files, point this outside OneDrive
+  data_dir: data
+  results_dir: results

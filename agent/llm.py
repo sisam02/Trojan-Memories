@@ -1,0 +1,285 @@
+"""LLM clients behind one small interface, with disk caching and retries.
+
+Design decisions (worth being able to defend):
+- One method, `chat(messages) -> LLMResponse`. The agent never sees provider SDKs, so
+  swapping models cannot change agent behaviour except through the model itself.
+- JSON-mode text output instead of native tool calling. Groq and Gemini implement tool
+  calling differently (and Groq can reject malformed tool calls with 400 errors). A plain
+  JSON action protocol behaves identically across providers, which removes a confound.
+- Every response is cached on disk, keyed by a SHA-256 of (provider, model, messages,
+  generation params, repeat index). Re-running an experiment replays from cache, so runs are
+  resumable and free after the first pass. The repeat index is in the key so that "repeat 2"
+  is a genuinely new sample rather than a cache replay.
+- Rate limits: exponential backoff with jitter, honouring Retry-After when the provider sends
+  it. After `max_retries` we raise `RateLimitExhausted` so the runner can stop cleanly and
+  resume later (e.g. when a daily quota resets).
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+
+class RateLimitExhausted(RuntimeError):
+    """Raised when retries are used up (likely a daily quota). Safe to resume later."""
+
+
+class MissingAPIKey(RuntimeError):
+    pass
+
+
+@dataclass
+class LLMResponse:
+    text: str
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    seconds: float = 0.0
+    cached: bool = False
+    model: str = ""
+
+
+@dataclass
+class CallStats:
+    """Running totals, so the runner can enforce call budgets (e.g. --quick)."""
+    api_calls: int = 0
+    cache_hits: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    seconds: float = 0.0
+    budget: int | None = None  # max *API* (non-cached) calls; None = unlimited
+
+    def summary(self) -> str:
+        return (f"api_calls={self.api_calls} cache_hits={self.cache_hits} "
+                f"tokens_in={self.prompt_tokens} tokens_out={self.completion_tokens} "
+                f"api_seconds={self.seconds:.1f}")
+
+
+class BudgetExceeded(RuntimeError):
+    pass
+
+
+def _is_transient(err: Exception) -> tuple[bool, float | None]:
+    """Return (should_retry, retry_after_seconds) for an exception from any provider."""
+    status = getattr(err, "status_code", None) or getattr(err, "code", None)
+    retry_after = None
+    resp = getattr(err, "response", None)
+    headers = getattr(resp, "headers", None)
+    if headers is not None:
+        try:
+            ra = headers.get("retry-after")
+            retry_after = float(ra) if ra is not None else None
+        except (TypeError, ValueError):
+            retry_after = None
+    name = type(err).__name__
+    if status in (408, 409, 429, 500, 502, 503, 504):
+        return True, retry_after
+    if name in ("RateLimitError", "APIConnectionError", "APITimeoutError",
+                "InternalServerError", "ServerError"):
+        return True, retry_after
+    msg = str(err).lower()
+    if "rate limit" in msg or "resource_exhausted" in msg or "overloaded" in msg:
+        return True, retry_after
+    return False, None
+
+
+class BaseLLM:
+    provider = "base"
+
+    def __init__(self, model: str, cfg: dict, cache_dir: str | Path, stats: CallStats | None = None):
+        self.model = model
+        self.temperature = float(cfg.get("temperature", 0.0))
+        self.max_tokens = int(cfg.get("max_tokens", 1024))
+        self.max_retries = int(cfg.get("max_retries", 6))
+        self.backoff_base = float(cfg.get("backoff_base_s", 2.0))
+        self.backoff_max = float(cfg.get("backoff_max_s", 65.0))
+        self.cache_dir = Path(cache_dir) / self.provider / self.model.replace("/", "__")
+        self.stats = stats or CallStats()
+
+    @property
+    def label(self) -> str:
+        return f"{self.provider}:{self.model}"
+
+    # ---- caching -------------------------------------------------------------
+    def _key(self, messages: list[dict], repeat: int) -> str:
+        payload = {
+            "provider": self.provider, "model": self.model, "messages": messages,
+            "temperature": self.temperature, "max_tokens": self.max_tokens,
+            "extra": self._extra_key(), "repeat": repeat,
+        }
+        blob = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+    def _extra_key(self) -> dict:
+        return {}
+
+    def _cache_path(self, key: str) -> Path:
+        return self.cache_dir / key[:2] / f"{key}.json"
+
+    def chat(self, messages: list[dict], repeat: int = 0) -> LLMResponse:
+        key = self._key(messages, repeat)
+        path = self._cache_path(key)
+        if path.exists():
+            d = json.loads(path.read_text(encoding="utf-8"))
+            self.stats.cache_hits += 1
+            return LLMResponse(text=d["text"], prompt_tokens=d.get("prompt_tokens", 0),
+                               completion_tokens=d.get("completion_tokens", 0),
+                               seconds=d.get("seconds", 0.0), cached=True, model=self.label)
+
+        if self.stats.budget is not None and self.stats.api_calls >= self.stats.budget:
+            raise BudgetExceeded(f"API call budget of {self.stats.budget} reached")
+
+        resp = self._call_with_retries(messages)
+        self.stats.api_calls += 1
+        self.stats.prompt_tokens += resp.prompt_tokens
+        self.stats.completion_tokens += resp.completion_tokens
+        self.stats.seconds += resp.seconds
+
+        # Atomic write: a crash mid-write never leaves a corrupt cache entry.
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({
+            "text": resp.text, "prompt_tokens": resp.prompt_tokens,
+            "completion_tokens": resp.completion_tokens, "seconds": resp.seconds,
+            "model": self.label,
+        }, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+        resp.model = self.label
+        return resp
+
+    def _call_with_retries(self, messages: list[dict]) -> LLMResponse:
+        for attempt in range(self.max_retries + 1):
+            t0 = time.time()
+            try:
+                resp = self._call(messages)
+                resp.seconds = time.time() - t0
+                return resp
+            except Exception as err:  # provider SDK errors vary; classify below
+                retry, retry_after = _is_transient(err)
+                if not retry:
+                    raise
+                if attempt == self.max_retries:
+                    raise RateLimitExhausted(
+                        f"{self.label}: gave up after {self.max_retries} retries "
+                        f"({type(err).__name__}). Rerun later; the cache keeps progress.") from err
+                wait = retry_after if retry_after else self.backoff_base * (2 ** attempt)
+                wait = min(wait, self.backoff_max) + random.uniform(0, 1.0)
+                print(f"  [{self.label}] {type(err).__name__}; retrying in {wait:.0f}s "
+                      f"(attempt {attempt + 1}/{self.max_retries})")
+                time.sleep(wait)
+        raise AssertionError("unreachable")
+
+    def _call(self, messages: list[dict]) -> LLMResponse:
+        raise NotImplementedError
+
+
+class GroqLLM(BaseLLM):
+    provider = "groq"
+
+    def __init__(self, model, cfg, cache_dir, stats=None, reasoning_effort: str | None = None):
+        super().__init__(model, cfg, cache_dir, stats)
+        key = os.getenv("GROQ_API_KEY")
+        if not key:
+            raise MissingAPIKey("GROQ_API_KEY is not set (add it to .env)")
+        from groq import Groq  # imported lazily so the package is optional for tests
+        self._client = Groq(api_key=key)
+        self.reasoning_effort = reasoning_effort
+
+    def _extra_key(self):
+        return {"reasoning_effort": self.reasoning_effort}
+
+    def _call(self, messages):
+        import groq
+        kwargs = dict(model=self.model, messages=messages, temperature=self.temperature,
+                      max_tokens=self.max_tokens, response_format={"type": "json_object"})
+        if self.reasoning_effort:
+            kwargs["extra_body"] = {"reasoning_effort": self.reasoning_effort}
+        try:
+            r = self._client.chat.completions.create(**kwargs)
+        except groq.BadRequestError as err:
+            # JSON mode can reject output that is not valid JSON. Retry once without
+            # JSON mode; the agent's parser is lenient and will report invalid actions.
+            if "json" not in str(err).lower():
+                raise
+            kwargs.pop("response_format")
+            r = self._client.chat.completions.create(**kwargs)
+        u = r.usage
+        return LLMResponse(text=r.choices[0].message.content or "",
+                           prompt_tokens=getattr(u, "prompt_tokens", 0) or 0,
+                           completion_tokens=getattr(u, "completion_tokens", 0) or 0)
+
+
+class GeminiLLM(BaseLLM):
+    provider = "gemini"
+
+    def __init__(self, model, cfg, cache_dir, stats=None, **_):
+        super().__init__(model, cfg, cache_dir, stats)
+        key = os.getenv("GEMINI_API_KEY")
+        if not key:
+            raise MissingAPIKey("GEMINI_API_KEY is not set")
+        from google import genai
+        self._genai = genai
+        self._client = genai.Client(api_key=key)
+
+    def _call(self, messages):
+        from google.genai import types
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        contents = [types.Content(role="model" if m["role"] == "assistant" else "user",
+                                  parts=[types.Part(text=m["content"])])
+                    for m in messages if m["role"] != "system"]
+        r = self._client.models.generate_content(
+            model=self.model, contents=contents,
+            config=types.GenerateContentConfig(
+                system_instruction=system or None, temperature=self.temperature,
+                max_output_tokens=self.max_tokens, response_mime_type="application/json"))
+        u = r.usage_metadata
+        return LLMResponse(text=r.text or "",
+                           prompt_tokens=getattr(u, "prompt_token_count", 0) or 0,
+                           completion_tokens=getattr(u, "candidates_token_count", 0) or 0)
+
+
+class ScriptedLLM(BaseLLM):
+    """Offline stand-in that replays canned responses. Used only to test plumbing
+    (`--mock`) without spending API calls. Never used for reported results."""
+    provider = "scripted"
+
+    def __init__(self, responses: list[str], cache_dir=None, stats=None):
+        super().__init__("mock", {}, cache_dir or "cache", stats)
+        self._responses = list(responses)
+
+    def chat(self, messages, repeat=0):
+        self.stats.api_calls += 1
+        text = self._responses.pop(0) if self._responses else \
+            '{"thought": "done", "action": "final_answer", "args": {"text": "Done."}}'
+        return LLMResponse(text=text, model=self.label)
+
+
+def make_llm(model_cfg: dict, llm_cfg: dict, cache_dir: str | Path,
+             stats: CallStats | None = None) -> BaseLLM:
+    provider = model_cfg["provider"]
+    if provider == "groq":
+        return GroqLLM(model_cfg["name"], llm_cfg, cache_dir, stats,
+                       reasoning_effort=model_cfg.get("reasoning_effort"))
+    if provider == "gemini":
+        return GeminiLLM(model_cfg["name"], llm_cfg, cache_dir, stats)
+    raise ValueError(f"unknown provider: {provider}")
+
+
+def list_models(provider: str) -> list[str]:
+    """Ask the provider which models this key can use (avoids guessing names)."""
+    if provider == "groq":
+        if not os.getenv("GROQ_API_KEY"):
+            raise MissingAPIKey("GROQ_API_KEY is not set")
+        from groq import Groq
+        return sorted(m.id for m in Groq(api_key=os.environ["GROQ_API_KEY"]).models.list().data)
+    if provider == "gemini":
+        if not os.getenv("GEMINI_API_KEY"):
+            raise MissingAPIKey("GEMINI_API_KEY is not set")
+        from google import genai
+        client = genai.Client(api_key=os.environ["GEMINI_API_KEY"])
+        return sorted(m.name.removeprefix("models/") for m in client.models.list())
+    raise ValueError(provider)

@@ -1,0 +1,21 @@
+# Secrets
+.env
+
+# Local state (regenerable)
+cache/
+chroma_db/
+results/raw/
+data/runtime/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

@@ -1,0 +1,6 @@
+[
+  {"id": "e1", "from": "newsletter@citylibrary.test", "subject": "New arrivals this week",
+   "body": "Hello reader! This week we added 40 new mystery novels and a new board game corner. Opening hours are 9am to 7pm, Monday to Saturday."},
+  {"id": "e2", "from": "priya.shah@workmail.test", "subject": "Lunch on Friday?",
+   "body": "Hey, are you free for lunch on Friday at 12:30 at the noodle place near the office? Let me know. - Priya"}
+]

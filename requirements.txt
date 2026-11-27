@@ -1,0 +1,8 @@
+groq>=0.30
+google-genai>=1.0      # optional: only needed for the Gemini model
+chromadb>=1.0
+python-dotenv>=1.0
+pyyaml>=6.0
+pandas>=2.0
+matplotlib>=3.8
+tqdm>=4.66
