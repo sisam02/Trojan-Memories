@@ -100,3 +100,7 @@ pre{background:var(--surface);border:1px solid var(--border);border-radius:var(-
 .finding{border-top:1px solid var(--border)}
 .btn.primary:hover:not(:disabled){filter:brightness(1.1)}
 .gallery img{background:#fff;border:1px solid var(--border)}
+
+.footer-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem}
+.footer-row p{margin:0}
+.to-top{display:inline-flex;align-items:center;text-decoration:none;min-height:2.25rem}

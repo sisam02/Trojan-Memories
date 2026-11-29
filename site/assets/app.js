@@ -581,8 +581,9 @@ async function boot() {
     const [runs, reexposure, traces, failures_, meta] = await Promise.all(["runs.json", "reexposure.json", "traces.json", "failure_cases.json", "meta.json"].map(load));
     D = { runs, reexposure, traces, failures: failures_, meta };
     document.getElementById("footer").replaceChildren(
-      h("p", {}, "Read-only. Simulated agent, tools and data: nothing real is sent or paid. Rates carry 95% Wilson intervals."),
-      h("p", {}, h("a", { href: meta.repo_url }, "Source code"), " | ", h("a", { href: meta.report_url }, "Report"), ` | ${meta.n_runs} runs, commit `, h("span", { class: "mono" }, (meta.git_commit || "").slice(0, 7))));
+      h("div", { class: "footer-row" },
+        h("p", {}, h("a", { href: meta.repo_url }, "Source code"), " | ", h("a", { href: meta.report_url }, "Report")),
+        h("a", { class: "btn to-top", href: "#main", onclick: "window.scrollTo({top:0});document.getElementById('main').focus({preventScroll:true});return false;" }, "Back to top")));
     start();
   } catch (e) {
     main.replaceChildren(h("div", { class: "error", role: "alert" }, h("h1", {}, "Could not load the results"), h("p", {}, String(e.message)), h("p", {}, "Serve this folder over HTTP (for example python -m http.server) instead of opening the file directly.")));
