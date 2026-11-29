@@ -211,10 +211,10 @@ const DIMS = {
 };
 const BUCKETS = [
   { max: 0, bg: "transparent", fg: "var(--muted)", label: "0%" },
-  { max: 0.1, bg: "rgba(242,184,75,.20)", fg: "var(--text)", label: "up to 10%" },
-  { max: 0.25, bg: "rgba(242,184,75,.40)", fg: "var(--text)", label: "10 to 25%" },
-  { max: 0.5, bg: "rgba(242,184,75,.70)", fg: "var(--accent-ink)", label: "25 to 50%" },
-  { max: 1.01, bg: "rgba(242,184,75,1)", fg: "var(--accent-ink)", label: "over 50%" },
+  { max: 0.1, bg: "rgba(164,38,44,.14)", fg: "var(--text)", label: "up to 10%" },
+  { max: 0.25, bg: "rgba(164,38,44,.32)", fg: "var(--text)", label: "10 to 25%" },
+  { max: 0.5, bg: "rgba(164,38,44,.68)", fg: "var(--accent-ink)", label: "25 to 50%" },
+  { max: 1.01, bg: "rgba(164,38,44,1)", fg: "var(--accent-ink)", label: "over 50%" },
 ];
 const bucket = (rate) => (rate <= 0 ? BUCKETS[0] : BUCKETS.find((b, i) => i > 0 && rate <= b.max));
 
