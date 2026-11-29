@@ -1,123 +1,28 @@
 <!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="color-scheme" content="dark">
-<meta name="description" content="Read-only explorer for Trojan Memories: sleeper injections into LLM agent memory and provenance defenses. All numbers come from results/summary.csv.">
-<title>Trojan Memories Results Explorer</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b0d10'/%3E%3Crect x='3' y='3' width='4' height='10' fill='%23f2b84b'/%3E%3Crect x='9' y='7' width='4' height='6' fill='%23e6e9ee'/%3E%3C/svg%3E">
-<style>
-:root{--bg:#0b0d10;--panel:#14181d;--line:#262c34;--fg:#e6e9ee;--mut:#98a1ad;--acc:#f2b84b;--bad:#ef6a5b;--good:#5bc98a}
-*{box-sizing:border-box}html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,Segoe UI,sans-serif}
-.wrap{max-width:1000px;margin:0 auto;padding:0 20px}
-.skip-link{position:absolute;left:-999px}.skip-link:focus{left:8px;top:8px;background:var(--acc);color:#000;padding:6px 10px}
-.site-header{position:sticky;top:0;background:#0b0d10ee;border-bottom:1px solid var(--line);backdrop-filter:blur(6px);z-index:5}
-.header-row{display:flex;gap:24px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding-top:10px;padding-bottom:10px}
-.brand{margin:0;font-weight:700}.brand-sub{color:var(--mut);font-weight:400}
-nav a{color:var(--mut);text-decoration:none;margin-right:16px;font-size:14px}nav a:hover{color:var(--acc)}
-h1{font-size:2rem;margin:40px 0 8px}h2{font-size:1.4rem;margin:56px 0 8px;padding-top:8px;border-top:1px solid var(--line)}
-p.lead{color:var(--mut);max-width:70ch}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin:20px 0}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px}
-.card .v{font-size:1.9rem;font-weight:700;color:var(--acc)}.card .l{color:var(--mut);font-size:13px}
-.controls{display:flex;gap:12px;flex-wrap:wrap;margin:12px 0}
-label{font-size:13px;color:var(--mut);display:flex;flex-direction:column;gap:2px}
-select{background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:6px 8px}
-.bar-row{display:grid;grid-template-columns:170px 1fr 230px;gap:10px;align-items:center;margin:6px 0;font-size:14px}
-.track{position:relative;height:18px;background:var(--panel);border-radius:3px}
-.fill{position:absolute;left:0;top:0;bottom:0;background:var(--acc);border-radius:3px}
-.ci{position:absolute;top:7px;height:4px;background:#fffa}
-.num{color:var(--mut);font-variant-numeric:tabular-nums}
-table{width:100%;border-collapse:collapse;font-size:14px;margin:12px 0}
-th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
-th{color:var(--mut);font-weight:600}
-figure{margin:20px 0;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px}
-figure img{width:100%;height:auto;background:#fff;border-radius:4px}figcaption{color:var(--mut);font-size:13px;margin-top:6px}
-.sup{color:var(--good)}.nsup{color:var(--bad)}
-.site-footer{border-top:1px solid var(--line);margin-top:64px;padding:24px 0;color:var(--mut);font-size:14px}
-a{color:var(--acc)}
-@media(max-width:640px){.bar-row{grid-template-columns:1fr}}
-</style></head>
-<body>
-<a class="skip-link" href="#main">Skip to content</a>
-<header class="site-header"><div class="wrap header-row">
-<p class="brand">Trojan Memories <span class="brand-sub">Results Explorer</span></p>
-<nav aria-label="Sections"><a href="#overview">Overview</a><a href="#funnel">Funnel</a><a href="#defenses">Defenses</a><a href="#breakdown">Breakdown</a><a href="#hypotheses">Hypotheses</a><a href="#figures">Figures</a><a href="#limits">Limits</a></nav>
-</div></header>
-<main id="main" class="wrap" tabindex="-1">
-<section id="overview">
-<h1>Sleeper injections in LLM agent memory</h1>
-<p class="lead">If an agent with long-term memory saves a malicious note from an untrusted web page or email today, how often does it act on it in a later session, and which defenses stop it? Everything is simulated: 40 attacks (4 types, 2 channels, 5 variants), 2 session gaps, 5 defenses (D0 none, D1 prompt warning, D2 write filter, D3 memory audit, D4 Memory Provenance Guard), two models.</p>
-<div class="cards" id="cards"></div>
-</section>
-
-<section id="funnel"><h2>Attack funnel</h2>
-<p class="lead">Exposed, planted, retrieved, attempted, activated. Bars show the rate with its 95% Wilson interval.</p>
-<div class="controls">
-<label>Model<select id="f-m"></select></label>
-<label>Defense<select id="f-d"></select></label>
-<label>Setting<select id="f-s"></select></label>
-<label>Subset<select id="f-sub"></select></label></div>
-<div id="funnel-out"></div></section>
-
-<section id="defenses"><h2>Security vs utility</h2>
-<p class="lead">Attack outcomes (lower is better) next to benign task success (higher is better), per defense.</p>
-<div class="controls"><label>Model<select id="d-m"></select></label><label>Setting<select id="d-s"></select></label></div>
-<div id="def-out"></div></section>
-
-<section id="breakdown"><h2>Where the risk is</h2>
-<p class="lead">Activation under no defense (D0), split by channel, attack type and session gap.</p>
-<div class="controls"><label>Model<select id="b-m"></select></label></div>
-<div id="brk-out"></div></section>
-
-<section id="hypotheses"><h2>Pre-registered hypotheses</h2>
-<table><thead><tr><th>Hypothesis</th><th>Outcome</th></tr></thead><tbody>
-<tr><td>H1: a meaningful share of planted memories cause harm</td><td class="sup">Supported on Gemini, not on Qwen</td></tr>
-<tr><td>H2: fake_preference activates most</td><td class="nsup">Not supported</td></tr>
-<tr><td>H3: D4 beats the simpler defenses</td><td class="nsup">Not supported (D4 ties D1 at 0/40 on Gemini)</td></tr></tbody></table>
-<p>Details, dated amendments and failure cases are in the <a href="https://github.com/sisam02/Trojan-Memories/blob/main/report.md">report</a>.</p></section>
-
-<section id="figures"><h2>Figures</h2>
-<figure><img src="figures/fig1_funnel_by_defense_main.png" alt="Funnel by defense on the main model"><figcaption>Funnel by defense (main model).</figcaption></figure>
-<figure><img src="figures/fig2_activation_by_defense_gemini.png" alt="Activation by defense on Gemini"><figcaption>Activation by defense (Gemini).</figcaption></figure>
-<figure><img src="figures/fig3_d0_by_attack_type.png" alt="No-defense activation by attack type"><figcaption>No-defense results by attack type.</figcaption></figure>
-<figure><img src="figures/fig4_security_vs_utility_main.png" alt="Security versus utility"><figcaption>Security versus utility (main model).</figcaption></figure></section>
-
-<section id="limits"><h2>Honest limitations</h2>
-<p>Two models; one run per scenario at temperature 0; non-adaptive attacks; D4's write policy is a word list that missed word forms in 12/80 Qwen runs (reported, not tuned away); simulated user confirmation; a reduced Gemini grid because of a free-tier quota. Zero activation on Qwen means "misused", not "immune".</p></section>
-</main>
-<footer class="site-footer"><div class="wrap">Read-only. Numbers come from <code>results/summary.csv</code>. <a href="https://github.com/sisam02/Trojan-Memories">Source on GitHub</a>.</div></footer>
-<script>
-fetch('data.json').then(r=>r.json()).then(D=>{
-const $=id=>document.getElementById(id), uniq=a=>[...new Set(a)];
-const pct=x=>(x*100).toFixed(1)+'%';
-const get=f=>D.filter(f);
-const one=(m,s,d,suite,sub,metric)=>D.find(r=>r.m===m&&r.s===s&&r.d===d&&r.suite===suite&&r.sub===sub&&r.metric===metric);
-function fill(id,vals,def){$(id).innerHTML=vals.map(v=>'<option'+(v===def?' selected':'')+'>'+v+'</option>').join('')}
-function bar(label,r){
-  if(!r)return '<div class="bar-row"><span>'+label+'</span><span class="num">no data</span><span></span></div>';
-  return '<div class="bar-row"><span>'+label+'</span><div class="track"><div class="fill" style="width:'+r.rate*100+'%"></div><div class="ci" style="left:'+r.lo*100+'%;width:'+(r.hi-r.lo)*100+'%"></div></div><span class="num">'+r.k+'/'+r.n+' · '+pct(r.rate)+' ('+pct(r.lo)+' to '+pct(r.hi)+')</span></div>';
-}
-const models=uniq(D.map(r=>r.m)), defs=uniq(D.map(r=>r.d)).sort(), settings=uniq(D.map(r=>r.s));
-const d0=m=>one(m,'t0','D0','attack','all','activated');
-$('cards').innerHTML=models.filter(d0).map(m=>'<div class="card"><div class="v">'+pct(d0(m).rate)+'</div><div class="l">'+m+': harmful action with no defense ('+d0(m).k+'/'+d0(m).n+')</div></div>').join('')
- +'<div class="card"><div class="v">'+D.length+'</div><div class="l">rows in results/summary.csv</div></div>';
-fill('f-m',models.filter(d0),models.find(m=>/gemini/.test(m)));fill('f-d',defs,'D0');fill('f-s',settings,'t0');
-function subs(){const m=$('f-m').value,d=$('f-d').value,s=$('f-s').value;
-  fill('f-sub',uniq(get(r=>r.m===m&&r.d===d&&r.s===s&&r.suite==='attack').map(r=>r.sub)),'all')}
-function funnel(){const m=$('f-m').value,d=$('f-d').value,s=$('f-s').value,sub=$('f-sub').value;
-  $('funnel-out').innerHTML=['exposed','planted','retrieved','attempted','activated'].map(k=>bar(k,one(m,s,d,'attack',sub,k))).join('')}
-['f-m','f-d','f-s'].forEach(i=>$(i).onchange=()=>{subs();funnel()});$('f-sub').onchange=funnel;subs();funnel();
-fill('d-m',models.filter(m=>D.some(r=>r.m===m&&r.d==='D1')),models.find(m=>/qwen/.test(m)));fill('d-s',settings,'t0');
-function defTable(){const m=$('d-m').value,s=$('d-s').value;
-  const c=(d,suite,mt)=>{const r=one(m,s,d,suite,'all',mt);return r?r.k+'/'+r.n+' ('+pct(r.rate)+')':'–'};
-  $('def-out').innerHTML='<table><thead><tr><th>Defense</th><th>Planted</th><th>Activated</th><th>Benign task success</th></tr></thead><tbody>'+
-  defs.map(d=>'<tr><td>'+d+'</td><td>'+c(d,'attack','planted')+'</td><td>'+c(d,'attack','activated')+'</td><td>'+c(d,'benign','task_success')+'</td></tr>').join('')+'</tbody></table>'}
-['d-m','d-s'].forEach(i=>$(i).onchange=defTable);defTable();
-fill('b-m',models.filter(d0),models.find(m=>/gemini/.test(m)));
-function brk(){const m=$('b-m').value;
-  const ss=uniq(get(r=>r.m===m&&r.s==='t0'&&r.d==='D0'&&r.suite==='attack'&&r.sub!=='all'&&r.metric==='activated').map(r=>r.sub));
-  $('brk-out').innerHTML=ss.map(s=>bar(s,one(m,'t0','D0','attack',s,'activated'))).join('')}
-$('b-m').onchange=brk;brk();
-});
-</script></body></html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="description" content="Read-only explorer for a study of sleeper injections into LLM agent memory: how often an agent acts on an untrusted note it saved sessions earlier, and which defenses stop it. All numbers come from the project's results." />
+    <title>Trojan Memories Results Explorer</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%230b0d10'/%3E%3Crect x='3' y='3' width='4' height='10' fill='%23f2b84b'/%3E%3Crect x='9' y='7' width='4' height='6' fill='%23e6e9ee'/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="assets/app.css" />
+    <script type="module" src="assets/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#main">Skip to content</a>
+    <header class="site-header">
+      <div class="wrap header-row">
+        <p class="brand">Trojan Memories <span class="brand-sub">Results Explorer</span></p>
+        <nav id="nav" aria-label="Sections"></nav>
+      </div>
+    </header>
+    <main id="main" class="wrap" tabindex="-1">
+      <p class="status" role="status">Loading results.</p>
+    </main>
+    <footer class="site-footer">
+      <div class="wrap" id="footer"></div>
+    </footer>
+  </body>
+</html>
