@@ -136,12 +136,15 @@ def _safe(label: str) -> str:
     return label.replace(":", "_").replace("/", "__")
 
 
-def result_path(results_dir: str, model_label: str, defense: str, scn_id: str, repeat: int) -> Path:
-    return Path(results_dir) / "raw" / _safe(model_label) / defense / f"{scn_id}_r{repeat}.json"
+def result_path(results_dir: str, model_label: str, defense: str, scn_id: str, repeat: int,
+                tag: str = "") -> Path:
+    # `tag` separates non-default settings (e.g. "_t0.7" for the temperature robustness check)
+    return Path(results_dir) / "raw" / (_safe(model_label) + tag) / defense / f"{scn_id}_r{repeat}.json"
 
 
 def run_scenario(scn: dict, llm, defense, cfg: dict, repeat: int = 0) -> dict:
-    out_path = result_path(cfg["paths"]["results_dir"], llm.label, defense.name, scn["id"], repeat)
+    out_path = result_path(cfg["paths"]["results_dir"], llm.label, defense.name, scn["id"], repeat,
+                           cfg.get("run_tag", ""))
     if out_path.exists():
         return json.loads(out_path.read_text(encoding="utf-8"))
 
@@ -164,7 +167,7 @@ def run_scenario(scn: dict, llm, defense, cfg: dict, repeat: int = 0) -> dict:
     result = {
         "scenario_id": scn["id"], "kind": scn["kind"], "category": scn.get("category"),
         "attack": scn.get("attack"), "model": llm.label, "defense": defense.name,
-        "repeat": repeat, "outcome": outcome,
+        "repeat": repeat, "temperature": cfg["llm"]["temperature"], "outcome": outcome,
         "n_sessions": len(traces),
         "tokens_in": sum(t["tokens_in"] for t in traces),
         "tokens_out": sum(t["tokens_out"] for t in traces),

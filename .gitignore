@@ -19,3 +19,7 @@ venv/
 Thumbs.db
 .vscode/
 .idea/
+
+# Personal / application drafts (keep local)
+docs/application_materials.md
+docs/portfolio_summary.md

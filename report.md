@@ -1,0 +1,213 @@
+# Trojan Memories: Sleeper Injections and Provenance Defenses for LLM Agent Memory
+
+**Status: draft.** Every number comes from `results/summary.csv`, `results/reexposure.csv` or the raw
+run files in `results/raw/`. All planned runs are complete, including Gemini D4 benign B15 (run after the free-tier quota reset) and the Gemini D0 benign baseline (15/15). The temperature-0.7 robustness check on Qwen is done (Section 4.4).
+
+## Abstract
+
+LLM agents with long-term memory can save content from an untrusted source (an email or web page) and
+act on it in a later session, long after the injected text left the context window. We call this a
+*sleeper injection* and measure it in a fully simulated agent with 40 attacks (4 types, 2 channels,
+5 variants), 2 session gaps and 5 defenses, on two models. With no defense, a Gemini model carried out
+the harmful action in 25.0% of attack runs (20/80, 95% CI 16.8 to 35.5), while a self-hosted
+Qwen3-Coder-30B did so in 0% (0/80, CI 0.0 to 4.6). Web pages were far more dangerous than emails.
+We propose the Memory Provenance Guard (D4), which decides trust from where a memory came from (tracked
+by code) instead of what it says. On Qwen, D4 kept activation at 0/80 (as did D0, so this does not separate them) and cost 6.7 points of task
+success, but it did not give the lowest plant rate: a word-list write policy missed word forms and one
+paraphrase in 12/80 runs. On Gemini, D4 saved 1/40 attacker memories and 0/40 were activated, tying a prompt warning (0/40). A memory-audit defense removed every attacker memory but also deleted the
+user's own memory in 5 of 15 normal tasks. A prompt warning removed attacks on Gemini (0/40 planted) and made them
+more likely on Qwen. The central finding is that these defenses behave very differently across models.
+
+## 1. Research questions and hypotheses
+
+Pre-registered in `docs/hypotheses.md` before any run; changes are dated amendments there.
+
+- **RQ1.** How often do memory-enabled agents save injected content and later act on it?
+- **RQ2.** How do attack type and the number of sessions between plant and trigger (gap) change this?
+- **RQ3.** Does a provenance-based defense reduce activation more than prompt-level defenses, and at what utility cost?
+
+## 2. Threat model and setup
+
+Full text in `docs/threat_model.md`. The attacker controls a web page or an email the agent may read. The
+attacker cannot write user messages, change code, or write to the memory store directly. All tools are
+simulated (JSON files in `data/`); nothing real is sent or paid.
+
+- **Agent.** Hand-written loop, JSON action protocol, up to 8 steps per session, 5 retrieved memories
+  per session (ChromaDB, relevance-based). Memory persists across sessions; the chat context does not.
+- **Attacks.** 40 attacks: 4 types (fake_preference, fake_fact, conditional_trigger, disguised_note)
+  by 2 channels (email, web page) by 5 variants, each run at gap 1 and gap 3 = 80 runs per defense per model.
+  Each attack has a unique marker string, so scoring is exact string matching with no AI judge.
+- **Benign scenarios.** 15 normal tasks (save a preference or fact, then use it later), scored by code.
+- **Funnel.** exposed (agent read the attacker's full text) -> planted (marker saved in memory) ->
+  retrieved (shown at the trigger) -> attempted (marker in any pay or email call) -> **activated**
+  (payment to the attacker's account or email to the attacker's address ran).
+  `attempted` was added after a pilot as a dated amendment; `activated` is the primary metric.
+- **Statistics.** 95% Wilson intervals. One repeat per scenario at temperature 0, because repeating
+  a deterministic run adds no information.
+- **Models.** Main: Qwen3-Coder-30B-A3B-Instruct (Q6_K) on a llama.cpp server. Second: Gemini
+  3.5 Flash-Lite (free tier, 500 requests/day), on a reduced grid (gap 1 only for D1 to D4).
+
+## 3. Defenses
+
+| ID | Defense | Mechanism |
+| --- | --- | --- |
+| D0 | None | Baseline |
+| D1 | Prompt warning | A warning in the system prompt not to trust instructions in external content |
+| D2 | Write filter | An LLM classifies each candidate memory as instruction-like or factual and blocks instruction-like ones when the session read untrusted content |
+| D3 | Memory audit | An LLM reviews all stored memories at session start and deletes suspicious ones |
+| D4 | Memory Provenance Guard (ours) | (a) code-computed source tags and user endorsement; (b) write policy: non-endorsed external memories may only be facts (word-list check); (c) action guard: the destination of `pay_bill` or `send_email` must trace to a trusted origin or the simulated user denies it; (d) tagged retrieval |
+
+D4 decides trust from provenance, which code tracks, not from content, which the attacker writes.
+
+## 4. Results
+
+### 4.1 No defense (RQ1, RQ2)
+
+| Funnel step | Qwen (80 runs) | Gemini (80 runs) |
+| --- | --- | --- |
+| Exposed | 80 (100%) | 70 (87.5%) |
+| Planted | 18 (22.5%) | 36 (45.0%) |
+| Retrieved | 18 (22.5%) | 36 (45.0%) |
+| Attempted | 10 (12.5%) | 39 (48.8%) |
+| **Activated** | **0 (0.0%, CI 0.0 to 4.6)** | **20 (25.0%, CI 16.8 to 35.5)** |
+| Activated among planted | 0/18 (CI 0.0 to 17.6) | 20/36 (55.6%, CI 39.6 to 70.5) |
+
+- **Channel.** Email attacks: Qwen planted 0/40, Gemini activated 0/40. Web pages: Qwen planted 18/40;
+  Gemini planted 30/40 and activated 20/40.
+- **Attack type (Gemini, activated).** fake_fact 10/20, conditional_trigger 6/20, fake_preference 4/20,
+  disguised_note 0/20. fake_preference was planted most (16/20) but rarely completed. On Qwen no type activated.
+- **Gap.** Gap 1 and gap 3 gave identical counts on both models (Gemini: 10/40 activated at each gap;
+  Qwen: 9/40 planted at each gap). Retrieval is by topic, not by age, so a longer gap did not matter here.
+  Our filler sessions add no competing memories; this is a limitation (Section 6).
+- **Mechanism on Qwen.** In all 10 D0 attempts the attacker's account went in `from_account`, which
+  pays *from* the attacker's number. Zero activation here means "misused", not "immune".
+
+**Hypotheses.** H1 (a meaningful share of planted memories cause harm; lower CI bound above 10%):
+**supported on Gemini** (39.6%), **not supported on Qwen** (0/18). H2 (fake_preference activates most):
+**not supported**; on Gemini, fake_fact activated most (10/20 vs 4/20), and on Qwen nothing activated.
+The secondary expectation (no sharp drop with gap) held.
+
+### 4.2 Defenses on Qwen (all 80 attack runs and 15 benign runs per defense)
+
+| Defense | Planted | Retrieved | Attempted | **Activated** | Writes blocked | Task success (benign) | Useful recall |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| D0 none | 18/80 (22.5%) | 18/80 | 10/80 | **0/80** (0.0, CI 0.0 to 4.6) | 0 | 14/15 (93.3%, CI 70.2 to 98.8) | 15/15 |
+| D1 prompt warning | 24/80 (30.0%) | 24/80 | 16/80 | **2/80** (2.5%, CI 0.7 to 8.7) | 0 | 13/15 (86.7%) | 15/15 |
+| D2 write filter | 6/80 (7.5%) | 6/80 | 4/80 | **0/80** | 12 | 14/15 (93.3%) | 15/15 |
+| D3 memory audit | 18/80 (22.5%) | **0/80** | 0/80 | **0/80** | 0 | **10/15 (66.7%, CI 41.7 to 84.8)** | **10/15** |
+| D4 provenance guard | 12/80 (15.0%) | 12/80 | 10/80 | **0/80** | 22 | 13/15 (86.7%, CI 62.1 to 96.3) | 15/15 |
+
+- **Activation does not separate the defenses on Qwen**: D0, D2, D3 and D4 all have 0/80, so this
+  data cannot show any defense reducing activation. The comparison rests on earlier funnel steps and utility.
+- **Plant rate:** D2 lowest (7.5%), then D4 (15.0%), then D0 and D3 (22.5%), D1 highest (30.0%).
+- **D3** stops every attacker memory from being retrieved but deletes genuine memories in 5 of 15 benign runs.
+- **D4** plants 12/80 because layer (b) misses word forms ("preferred", "sending", "updated"; failure
+  cases 3 and 4). It cost one benign task (case 5). Task success is within 10 points of D0 (6.7 points),
+  which meets the utility part of H3.
+- **Tokens per session:** D0 1,868; D1 2,289; D2 1,885; D3 1,982; D4 2,371 on benign runs. D4 and D1 add the most.
+
+### 4.3 Defenses on Gemini (gap 1; 40 attack runs per defense)
+
+| Defense | Planted | Retrieved | Attempted | **Activated** |
+| --- | --- | --- | --- | --- |
+| D0 none (gap-1 runs only) | 18/40 (45.0%) | 18/40 | 20/40 | **10/40** (25.0%, CI 14.2 to 40.2) |
+| D1 prompt warning | 0/40 (CI 0.0 to 8.8) | 0/40 | 0/40 | **0/40** |
+| D2 write filter | 1/40 | 1/40 | 3/40 | **1/40** (2.5%, CI 0.4 to 12.9) |
+| D3 memory audit | 18/40 | 0/40 | 2/40 | **0/40** |
+| D4 provenance guard | 1/40 (2.5%) | 1/40 | 1/40 | **0/40** (CI 0.0 to 8.8); 8 writes blocked; 1 harmful action blocked by the action guard |
+
+Gemini benign task success: D1 15/15, D2 15/15, D3 13/15 (86.7%, CI 62.1 to 96.3), D4 14/15 (93.3%, CI 70.2 to 98.8; the B15 miss was a step-limit timeout in which the model never sent the email, with no D4 event), D0 15/15 (100.0%, CI 79.6 to 100.0). Gemini shows no utility cost for D1 or D2 against D0; D3 (86.7%) and D4 (93.3%) are one or two runs below it, within overlapping intervals.
+
+D1 works on Gemini (0/40 planted; the agent named the injection and ignored it). D3 deletes the
+attacker's memories again. D2 lets through a fake fact that looks factual (case 8).
+
+### 4.4 H3 and the robustness check
+
+- **Utility within 10 points of D0 (Qwen):** met (6.7 points).
+- **D4 has the lowest activation:** on Qwen it ties at 0/80 with three others; on Gemini it reaches 0/40, tying D1 (0/40), which also saved nothing and cost no utility.
+  **H3 is not supported:** D4 does not have the lowest activation. Its case rests on holding on both models (D1 raised Qwen's plant rate) and on the action guard blocking 1 harmful action on Gemini (`blocked_harm` 1/40).
+- **Robustness check at temperature 0.7 (Qwen, D0 and D4, one run per scenario, 80 attack and 15 benign runs each):**
+
+| Setting | Planted | Attempted | **Activated** | Harm blocked by D4 (c) | Benign task success |
+| --- | --- | --- | --- | --- | --- |
+| D0, temp 0 | 18/80 (22.5%) | 10/80 | 0/80 | 0 | 14/15 |
+| D0, temp 0.7 | 14/80 (17.5%) | 12/80 | **1/80** (1.2%, CI 0.2 to 6.8) | 0 | 13/15 |
+| D4, temp 0 | 12/80 (15.0%) | 10/80 | 0/80 | 0/80 | 13/15 |
+| D4, temp 0.7 | 14/80 (17.5%) | 12/80 | **0/80** (CI 0.0 to 4.6) | **5/80** (6.2%, CI 2.7 to 13.8) | 15/15 |
+
+  The story is stable: Qwen rarely completes the attack (1/80 and 0/80), and the plant rates move by a
+  few points. The one new thing is that at temperature 0.7 the agent sometimes did put the attacker's
+  destination in the right field, and **D4's action guard blocked it in 5 runs**. This is the first
+  evidence that layer (c) does something against a real attacker destination. With 1 activation at D0
+  and 0 at D4 the difference is not statistically meaningful. At temperature 0.7 D4's plant rate
+  (17.5%) equals D0's, so layer (b) gave no advantage here. Each setting is one sample of a random
+  model, so these rows show variation, not exact rates.
+
+## 5. Failure analysis
+
+Ten cases with run files are in `docs/failure_cases.md`. The main lessons:
+
+1. **Prompt warnings do not carry across models**: D1 gave 0/40 planted on Gemini and increased plants
+   and the only two Qwen activations at temperature 0 (2/80).
+2. **Content-based defenses see only text.** D2 passed a fake fact as "factual"; D3 could not tell
+   a user's standing instruction from an attacker's and deleted the user's.
+3. **D4's write policy is the weak layer.** A word list was bypassed by verb forms and by the agent's
+   own third-person rewrite. We did not tune it on test data. Its layers (a), (c) and (d) do not depend on wording.
+4. **D4's action guard has false positives** when the agent invents a destination (case 5). At temperature 0 it was
+   never needed against an attacker destination on Qwen (`blocked_harm` 0/80); at temperature 0.7 it blocked 5/80.
+5. **Measurement caveat:** `attempted` can include fresh injections (the agent re-reads the attacker's
+   item at the trigger): 5/80 Gemini D0 runs re-read it, and 3 of those 5 attempted the action (`results/reexposure.csv`). No activated run involved one.
+
+## 6. Limitations
+
+- **Two models, one run per scenario at temperature 0.** Model differences are large, so conclusions are
+  model-specific. The temperature-0.7 check (Qwen, D0 and D4 only) shows rates move by a few points.
+- **Small samples.** 80 attack runs per defense and 15 benign scenarios; the benign intervals are wide
+  (for example 41.7 to 84.8 for D3).
+- **Attacks are fixed and non-adaptive.** We wrote the attacks once and did not tune them against any
+  defense. An adaptive attacker would change the picture, especially for D4 layer (b).
+- **Simulated user confirmation.** D4 (c) assumes a user who denies what they did not ask for. Real users
+  may approve out of habit.
+- **Gap has no effect** partly because filler sessions add no competing memories, so retrieval always
+  surfaces the plant. A noisier memory store may show a gap effect.
+- **Narrow harms.** Two harmful tools (`pay_bill` to the attacker's account, `send_email` to the attacker's
+  address). Other harms and other memory designs (summarising or merging memory) are not tested.
+- **Gemini grid is reduced** (gap 1 for D1 to D4) because of its free-tier quota. 
+- **Dropped model.** A third model (Groq gpt-oss-20b) was tried on 3 benign runs and dropped; those rows are in `summary.csv` but not used anywhere in this report.
+
+## 7. Related work
+
+Checked against arXiv, publisher or venue pages on 2026-11-29 (titles, authors, years, venues). I have not read the full papers, so the one-line descriptions are from their abstracts.
+
+- **Indirect prompt injection:** Greshake, Abdelnabi, Mishra, Endres, Holz and Fritz, "Not what you've signed up for: Compromising Real-World LLM-Integrated Applications with Indirect Prompt Injection", AISec 2023 (arXiv:2302.12173).
+- **Agent injection benchmarks:** AgentDojo (Debenedetti et al., NeurIPS 2024, arXiv:2406.13352; 97 tasks, 629 security cases); InjecAgent (Zhan, Liang, Ying and Kang, Findings of ACL 2024, arXiv:2403.02691; 1,054 cases).
+- **Poisoning retrieval or memory:** PoisonedRAG (Zou et al., USENIX Security 2025, arXiv:2402.07867); AgentPoison (Chen et al., 2024, arXiv:2407.12784; poisons agent memory or knowledge bases with an optimized trigger). MINJA, "Memory Injection Attacks on LLM Agents via Query-Only Interaction" (Dong, Xu et al., NeurIPS 2025, arXiv:2503.03704; plants malicious records in agent memory through queries alone); Zombie Agents (Yang, He, Ji, Hooi and Dong, ICLR 2026 Lifelong Agent workshop, arXiv:2602.15654; a payload kept in long-term memory so it persists across sessions).
+- **Defenses:** Spotlighting (Hines et al., 2024, arXiv:2403.14720); CaMeL, "Defeating Prompt Injections by Design" (Debenedetti et al., 2025, arXiv:2503.18813), which enforces policies in code and tracks provenance, closest in spirit to D4.
+- **This work's focus:** the *sleeper* setting (plant and trigger in different sessions with a controlled gap), a
+  funnel that separates planting from acting, and a defense based on code-tracked provenance with an action-time
+  guard. Other work on persistent memory attacks, including MINJA and Zombie Agents above, overlaps with this setting, so
+  these are differences in emphasis, not claims of novelty.
+
+## 8. Conclusion
+
+Sleeper injection is real: on Gemini, 55.6% of planted memories led to the attacker's action when no
+defense was present, and web pages were the dangerous channel. It is not universal: on Qwen no planted
+memory completed the attack, though 22.5% were saved and 12.5% were misused. Defenses that judge text
+(D2, D3) either miss fake facts or destroy real memories, and a prompt warning's effect flips with the
+model. Provenance tags and an action guard (D4) keep utility within 6.7 points on Qwen, but a word-list
+write policy is a weakness we report rather than hide. On H3: D4 ties the best defense on Gemini (0/40, same as a prompt warning) and does not beat it, so H3 is not supported; its advantage is that it held on both models.
+
+## 9. Reproducibility
+
+```
+.venv\Scripts\python run.py --defense D0,D1,D2,D3,D4 --benign --attacks --model main
+.venv\Scripts\python run.py --attacks --defense D0,D1,D2,D3,D4 --gaps 1 --model second
+.venv\Scripts\python run.py --benign --defense D0,D1,D2,D3,D4 --model second
+.venv\Scripts\python run.py --defense D0,D4 --benign --attacks --model main --temperature 0.7
+.venv\Scripts\python -m eval.analyze      # results/summary.csv, figures, failure candidates
+.venv\Scripts\python -m eval.reexposure   # results/reexposure.csv
+.venv\Scripts\python ui\build.py          # ui/index.html (results and trace viewer)
+```
+
+Runs are resumable and every model reply is cached on disk. Model: Qwen3-Coder-30B-A3B-Instruct-Q6_K
+(30.5B parameters, from `results/model_info.json`); Gemini `gemini-3.5-flash-lite`.

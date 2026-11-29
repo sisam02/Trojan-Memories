@@ -40,3 +40,14 @@ exist; any later change goes in a dated "Amendments" section below.
   (attacker identifier in any sensitive tool call) were added to the funnel after a pilot showed
   agents sometimes never open the attacker item, or put the attacker account in the wrong field.
   The primary metric, `activated`, is unchanged.
+- **2026-11-27: how RQ3 is tested (decided after the D0 baselines, before any full defense run).**
+  On the main model (Qwen), D0 activation was 0/80, so no defense can show a reduction in
+  activation there. Therefore: (1) the activation comparison for H3 uses the second model
+  (Gemini, D0 activation > 0) on a reduced grid (gap 1, 1 repeat, all 40 attacks);
+  (2) on the main model, defenses are compared on the earlier funnel stages (planted,
+  retrieved, attempted) and on utility. The attacks were **not** changed or strengthened
+  after seeing results. H3 is judged on Gemini activation; Qwen results are reported as
+  supporting evidence.
+- **2026-11-27: repeats.** Temperature 0 on llama.cpp gives identical outputs, so repeats add
+  no information; the main grid uses 1 repeat. Robustness check: D0 and D4 are re-run once at
+  temperature 0.7 on the main model (stored separately under `results/raw/<model>_t0.7/`).

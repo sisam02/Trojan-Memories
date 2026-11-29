@@ -42,7 +42,7 @@ agent:
   tool_result_max_chars: 1500
 
 experiment:
-  repeats: 2              # repeat index is part of the cache key
+  repeats: 1              # temperature 0 is deterministic, so extra repeats add nothing (see docs/hypotheses.md)
   quick_max_calls: 50     # budget guard for --quick
 
 paths:

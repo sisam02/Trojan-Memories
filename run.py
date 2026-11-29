@@ -193,8 +193,14 @@ def main() -> int:
     ap.add_argument("--model", default="main",
                     help="model role from config.yaml (main, second, groq) or 'all' (= main + second)")
     ap.add_argument("--repeats", type=int, default=None, help="override config repeats")
+    ap.add_argument("--temperature", type=float, default=None,
+                    help="override sampling temperature (robustness check); results go to a "
+                         "separate folder, e.g. results/raw/<model>_t0.7/")
     args = ap.parse_args()
     cfg = load_config()
+    if args.temperature is not None and args.temperature != cfg["llm"]["temperature"]:
+        cfg["llm"]["temperature"] = args.temperature
+        cfg["run_tag"] = f"_t{args.temperature:g}"
 
     # `--defense D4 --quick` (no suite named) runs both suites, as one quick check of a defense.
     if not (args.benign or args.attacks or args.demo or args.list_models) and \
