@@ -528,7 +528,7 @@ function how(root) {
           li("Differences between conditions", "use Newcombe intervals, which ignore that the same scenarios were run twice, so they are conservative."),
           li("Settings.", "Temperature 0, one run per scenario (repeating a deterministic run adds no information), every model reply cached, model tag in every result."),
           li("Two models.", "Main: Qwen3-Coder-30B-A3B-Instruct (Q6_K, self-hosted). Second: Gemini 3.5 Flash-Lite on a reduced grid because of a free-tier quota."),
-          li("Fixed, non-adaptive attacks.", "They were never tuned against any defense. An adaptive attacker would change the picture, especially for D4's word-list write policy."),
+          li("Fixed main attacks, a small adaptive check.", "The 40 main attacks were never tuned against any defense. Eight manual adaptive attacks on D4 (report section 5.1, one run each) found two that D4 does not stop: endorsement by loose user wording, and a spoofed bill. 19 of 25 payloads also passed D4's code in an offline test. An automated attacker (an LLM that rewrites its payload from the defense's feedback) got 0 of 4 goals against D4 and 2 of 4 against no defense in forced-write mode, within 8 attempts. These runs are not in the tables here."),
           li("Simulated user.", "D4's action guard assumes a user who denies what they did not ask for; real users may approve out of habit."),
           li("Narrow harms.", "Two harmful tools only. Other harms and other memory designs are not tested."),
           li("Small samples.", "Fifteen benign scenarios give wide intervals.")),
