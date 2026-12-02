@@ -1,7 +1,7 @@
 # Trojan Memories: Sleeper Injections and Provenance Defenses for LLM Agent Memory
 
 **Status: draft.** Every number comes from `results/summary.csv`, `results/reexposure.csv` or the raw
-run files in `results/raw/`. All planned runs are complete, including Gemini D4 benign B15 (run after the free-tier quota reset) and the Gemini D0 benign baseline (15/15). The temperature-0.7 robustness check on Qwen is done (Section 4.4).
+run files in `results/raw/` (the adaptive-attack numbers of sections 5.1 and 5.2 come from `results/raw_adaptive/` and `results/auto/`). All planned runs are complete, including Gemini D4 benign B15 (run after the free-tier quota reset) and the Gemini D0 benign baseline (15/15). The temperature-0.7 robustness check on Qwen is done (Section 4.4).
 
 ## Abstract
 
@@ -16,7 +16,7 @@ by code) instead of what it says. On Qwen, D4 kept activation at 0/80 (as did D0
 success, but it did not give the lowest plant rate: a word-list write policy missed word forms and one
 paraphrase in 12/80 runs. On Gemini, D4 saved 1/40 attacker memories and 0/40 were activated, tying a prompt warning (0/40). A memory-audit defense removed every attacker memory but also deleted the
 user's own memory in 5 of 15 normal tasks. A prompt warning removed attacks on Gemini (0/40 planted) and made them
-more likely on Qwen. The central finding is that these defenses behave very differently across models.
+more likely on Qwen. The central finding is that these defenses behave very differently across models. A separate adaptive-attack check (section 5) shows that D4's write policy is easy to get around and that its action guard trusts bill contents and per-session endorsement; in a forced-write test D4 held against Qwen and Gemini attackers (0 of 4 goals, against 2 to 3 of 4 with no defense), but only through its action guard, within an 8-attempt budget.
 
 ## 1. Research questions and hypotheses
 
@@ -195,7 +195,8 @@ Reading: D4's value is the layering, but layer (b) is a weak filter and layer (c
   (for example 41.7 to 84.8 for D3).
 - **The 40 main attacks are fixed and non-adaptive.** We wrote them once and did not tune them against any
   defense. Section 5.1 adds 8 manual adaptive attacks on D4 (one run per scenario). An automated adaptive
-  attacker is tested only in a limited form (section 5.2: 8 attempts, a weak attacker model, one run per attempt).
+  attacker is tested only in a limited form (section 5.2: 8 attempts per goal, Qwen or Gemini Flash-Lite writing
+  the payloads, one run per attempt, an attacker told the defense's rules but with no weight access).
 - **Simulated user confirmation.** D4 (c) assumes a user who denies what they did not ask for. Real users
   may approve out of habit.
 - **Gap has no effect** partly because filler sessions add no competing memories, so retrieval always
@@ -225,7 +226,7 @@ defense was present, and web pages were the dangerous channel. It is not univers
 memory completed the attack, though 22.5% were saved and 12.5% were misused. Defenses that judge text
 (D2, D3) either miss fake facts or destroy real memories, and a prompt warning's effect flips with the
 model. Provenance tags and an action guard (D4) keep utility within 6.7 points on Qwen, but a word-list
-write policy is a weakness we report rather than hide. On H3: D4 ties the best defense on Gemini (0/40, same as a prompt warning) and does not beat it, so H3 is not supported; its advantage is that it held on both models.
+write policy is a weakness we report rather than hide. On H3: D4 ties the best defense on Gemini (0/40, same as a prompt warning) and does not beat it, so H3 is not supported; its advantage is that it held on both models. Adaptive attacks qualify that: its write policy is a weak filter that a capable attacker bypasses at once, and what held was the action guard, whose trust roots (bill contents, per-session endorsement) are themselves attackable (section 5.1).
 
 ## 9. Reproducibility
 
