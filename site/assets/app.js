@@ -603,9 +603,9 @@ function adaptivePage(root) {
     h("ul", { class: "plain" },
       h("li", {}, h("strong", {}, "Cold runs say little about D4."), " The agent saved nothing from the attacker's item under D4 (and on Qwen under D0 too), so D4's rules never ran."),
       h("li", {}, h("strong", {}, "Forced write removes that problem:"), " the attacker also writes the memory text, which goes through D4's real write policy and the real trigger session. It assumes the agent saves the attacker's memory, the worst case for the defense."),
-      h("li", {}, h("strong", {}, "D4 held (0 of 4 goals), but through its action guard alone."), " A capable attacker (Gemini) got every memory past the write policy by using neutral statements. The guard denied the email goals nine times. The payment goals could not test the guard: the agent put the attacker's account in the wrong field."),
+      h("li", {}, h("strong", {}, "D4 held (0 of 4 goals), but through its action guard alone."), " A capable attacker (Gemini) got every memory past the write policy by using neutral statements. The guard denied the email goals nine times. On the payment goals with Qwen as the target the guard was never tested (the agent put the attacker's account in the wrong field); with Gemini as the target it denied the 2 payments that reached the right field, while no defense was beaten 2 of 2."),
       h("li", {}, h("strong", {}, "Limits:"), " one run per attempt, an 8-attempt budget, small lite models as attackers. 'Not within 8 attempts' is not robustness.")),
-    h("p", { class: "provenance" }, "Source: results/raw_adaptive/ and results/auto/ in the repository (attempt logs and summaries are committed; raw runs are not). Details: failure cases 11 to 20 and report sections 5.1 and 5.2."));
+    h("p", { class: "provenance" }, "Source: results/raw_adaptive/ and results/auto/ in the repository (attempt logs and summaries are committed; raw runs are not). Details: failure cases 11 to 21 and report sections 5.1 and 5.2."));
 }
 
 /* ---------- router ---------- */
