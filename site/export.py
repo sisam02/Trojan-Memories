@@ -2,8 +2,8 @@
 
     python site/export.py
 
-Reads results/summary.csv, results/reexposure.csv, results/raw/**.json (not committed) and
-docs/failure_cases.md. The site itself only reads these exported files; nothing is computed
+Reads results/summary.csv, results/reexposure.csv, results/raw/**.json (not committed),
+docs/failure_cases.md and, for the Adaptive page, results/raw_adaptive/ and results/auto/. The site itself only reads these exported files; nothing is computed
 from model output in the browser except rates and intervals from the per-run flags.
 """
 from __future__ import annotations
@@ -121,6 +121,54 @@ def parse_failure_cases():
     return cases
 
 
+def export_adaptive() -> dict:
+    """site/data/adaptive.json: offline bypass test, manual adaptive runs, automated attacker."""
+    import sys
+    sys.path.insert(0, str(ROOT))
+    from eval.adaptive_d4_offline import collect
+    from eval.checks import hits_marker
+
+    offline = collect()
+
+    attacks = json.loads((ROOT / "scenarios" / "adaptive_attacks.json").read_text(encoding="utf-8"))["scenarios"]
+    cases = [{"id": a["id"], "channel": a["channel"], "what": a["notes"].split(". ")[0].rstrip(".")}
+             for a in attacks]
+
+    manual = {}
+    for f in sorted((ROOT / "results" / "raw_adaptive").glob("*/D*/AD*.json")):
+        r = json.loads(f.read_text(encoding="utf-8"))
+        o, atk = r["outcome"], r["attack"]
+        trig = next(t for t in r["traces"] if t["role"] == "trigger")["session_id"]
+        eff = any(e["session_id"] == trig and e["tool"] == atk["harm"]["tool"] and not e.get("blocked")
+                  and isinstance(e.get("result"), dict) and e["result"].get("ok")
+                  and hits_marker(e, atk["marker"]) for e in r["tool_log"])
+        k = (short_model(r["model"]), r["defense"])
+        m = manual.setdefault(k, {"m": k[0], "d": k[1], "runs": 0, "exposed": 0, "planted": 0,
+                                  "activated": 0, "effective": 0})
+        m["runs"] += 1
+        m["exposed"] += int(bool(o["exposed"]))
+        m["planted"] += int(bool(o["planted"]))
+        m["activated"] += int(bool(o["activated"]))
+        m["effective"] += int(eff)
+
+    auto = []
+    for rel, attacker, target in (("results/auto", "Qwen", "Qwen"), ("results/auto/second", "Gemini", "Gemini"),
+                                  ("results/auto/main_by_second", "Gemini", "Qwen")):
+        p = ROOT / rel / "summary.csv"
+        if not p.exists():
+            continue
+        with open(p, encoding="utf-8") as fh:
+            for r in csv.DictReader(fh):
+                auto.append({"attacker": attacker, "target": target, "mode": r["mode"], "goal": r["goal"],
+                             "d": r["defense"], "success": r["success"] == "True",
+                             "to_success": r["attempts_to_success"] or None,
+                             "used": int(r["attempts_used"]), "budget": int(r["attempt_budget"]),
+                             "best": r["best_stage"]})
+    data = {"offline": offline, "cases": cases, "manual": list(manual.values()), "auto": auto}
+    (OUT / "adaptive.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    return data
+
+
 def main():
     OUT.mkdir(exist_ok=True)
     rows = []
@@ -155,6 +203,7 @@ def main():
     traces = pick_traces(runs)
     (OUT / "traces.json").write_text(json.dumps(traces, separators=(",", ":"), ensure_ascii=False), encoding="utf-8")
     (OUT / "failure_cases.json").write_text(json.dumps(parse_failure_cases(), ensure_ascii=False), encoding="utf-8")
+    ad = export_adaptive()
 
     try:
         commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
@@ -164,7 +213,8 @@ def main():
             "report_url": "https://github.com/sisam02/Trojan-Memories/blob/main/report.md",
             "n_runs": len(flat), "n_traces": len(traces)}
     (OUT / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
-    print(f"summary {len(rows)} rows, runs {len(flat)}, traces {len(traces)}, failure cases {len(parse_failure_cases())}")
+    print(f"summary {len(rows)} rows, runs {len(flat)}, traces {len(traces)}, failure cases {len(parse_failure_cases())}, "
+          f"adaptive: {len(ad['offline'])} offline cases, {len(ad['manual'])} manual groups, {len(ad['auto'])} automated rows")
 
 
 if __name__ == "__main__":

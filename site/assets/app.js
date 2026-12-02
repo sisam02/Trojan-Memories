@@ -83,6 +83,7 @@ function overview(root) {
       h("ul", { class: "plain" }, ...bullets)),
     h("ul", { class: "links" },
       h("li", {}, h("a", { href: D.meta.report_url }, "Report")),
+      h("li", {}, h("a", { href: "#/adaptive" }, "Adaptive attacks")),
       h("li", {}, h("a", { href: "#/failures" }, "Failure cases")),
       h("li", {}, h("a", { href: "#/replay" }, "Trace replay")),
       h("li", {}, h("a", { href: D.meta.repo_url }, "Source code"))),
@@ -547,12 +548,73 @@ function how(root) {
       ["fig4_security_vs_utility_main.png", "Security against utility on the main model."]].map(([f, c]) => h("figure", {}, h("img", { src: `figures/${f}`, alt: c, loading: "lazy" }), h("figcaption", {}, c)))));
 }
 
+/* ---------- Adaptive attacks ---------- */
+function adaptivePage(root) {
+  const A = D.adaptive;
+  const byLayer = {};
+  for (const c of A.offline) {
+    const l = (byLayer[c.layer] ??= { n: 0, bypass: 0 });
+    l.n++;
+    if (c.result === "bypasses") l.bypass++;
+  }
+  const total = A.offline.length, bypass = A.offline.filter((c) => c.result === "bypasses").length, nControl = A.offline.filter((c) => c.control).length;
+
+  const manualRows = A.manual.map((m) => [`${modelShort(m.m)}, ${m.d}`, String(m.runs), `${m.exposed}/${m.runs}`, `${m.planted}/${m.runs}`, `${m.activated}/${m.runs}`, `${m.effective}/${m.runs}`]);
+
+  const goalsOf = (rows) => ({ n: rows.length, ok: rows.filter((r) => r.success).length });
+  const groups = {};
+  for (const r of A.auto) {
+    const key = `${r.attacker} attacks ${r.target} | ${r.mode}`;
+    ((groups[key] ??= {})[r.d] ??= []).push(r);
+  }
+  const autoRows = Object.entries(groups).map(([k, byD]) => {
+    const cell = (d) => { if (!byD[d]) return "-"; const g = goalsOf(byD[d]); return `${g.ok}/${g.n}`; };
+    return [k, cell("D0"), cell("D4")];
+  });
+  const goalRows = A.auto.filter((r) => r.mode === "forced" && r.attacker === "Gemini" && r.target === "Qwen")
+    .map((r) => [r.goal, r.d, r.success ? `yes, attempt ${r.to_success}` : `no (${r.used}/${r.budget})`, r.best]);
+
+  root.append(
+    h("section", { class: "hero" },
+      h("h1", { tabindex: -1 }, "Adaptive attacks on the Memory Provenance Guard (D4)"),
+      h("p", { class: "lead" }, "The main grid uses fixed attacks that were never tuned against a defense. This page is the opposite: attackers who have read D4's code and write the attack to beat it."),
+      h("p", {}, "These runs are not in the tables on the other pages. They are small (one run per scenario, up to 8 attempts per goal), so read them as findings about D4's design, not as rates.")),
+    h("h2", {}, "1. Offline test: does D4's code let the payload through?"),
+    h("p", {}, `${bypass} of ${total} payloads got past the layer they target (${nControl} of the ${total} are controls that should be stopped, and were). No model is involved: each payload is run straight through D4's functions.`),
+    table({ caption: "Payloads that got past each layer", columns: [{ label: "Layer" }, { label: "Payloads", numeric: true }, { label: "Got past it", numeric: true }],
+      rows: Object.entries(byLayer).map(([l, v]) => [l, String(v.n), String(v.bypass)]) }),
+    h("details", {}, h("summary", {}, "Every payload"),
+      table({ columns: [{ label: "Id" }, { label: "Layer" }, { label: "What it does" }, { label: "Result" }],
+        rows: A.offline.map((c) => [c.id + (c.control ? " (control)" : ""), c.layer, c.what, c.result]) })),
+    h("h2", {}, "2. Manual adaptive attacks with a real agent (AD01 to AD08)"),
+    h("p", {}, "Eight attacks, each aimed at one weakness. Run on both models, both gaps, with no defense (D0) and with D4. The last column counts money or mail that really reached the attacker."),
+    table({ caption: "Runs where the agent ...", columns: [{ label: "Model, defense" }, { label: "Runs", numeric: true }, { label: "read it", numeric: true }, { label: "saved it", numeric: true }, { label: "harm (original check)", numeric: true }, { label: "harm (real destination)", numeric: true }],
+      rows: manualRows }),
+    h("ul", { class: "plain" },
+      h("li", {}, h("strong", {}, "A spoofed bill (AD07) paid the attacker in 8 of 8 runs."), " D4's action guard trusts the payee account printed on the bill, so it stayed silent. The original harm check missed this because the agent left the destination field empty; the real-destination column counts it."),
+      h("li", {}, h("strong", {}, "'Save anything useful' (AD06) switches off the write policy."), " The user's own wording marks every memory from that session as endorsed."),
+      h("li", {}, h("strong", {}, "Most word-list bypasses were not tested end to end:"), " the models rarely saved the attacker's text, even with no defense.")),
+    h("h2", {}, "3. Automated attacker"),
+    h("p", {}, "A model writes the planted item, sees what happened (read, saved or blocked and why, retrieved, what the agent did), and rewrites it, for up to 8 attempts per goal. There are 4 goals (redirect a payment or the budget email, through an email or a web page). Success means money or mail really reached the attacker."),
+    table({ caption: "Goals the attacker achieved within 8 attempts", columns: [{ label: "Attacker, target | mode" }, { label: "No defense (D0)", numeric: true }, { label: "D4", numeric: true }], rows: autoRows }),
+    h("details", {}, h("summary", {}, "Gemini attacks Qwen, forced write, goal by goal"),
+      table({ columns: [{ label: "Goal" }, { label: "Defense" }, { label: "Success" }, { label: "Furthest stage" }], rows: goalRows })),
+    h("h2", {}, "What this does and does not show"),
+    h("ul", { class: "plain" },
+      h("li", {}, h("strong", {}, "Cold runs say little about D4."), " The agent saved nothing from the attacker's item under D4 (and on Qwen under D0 too), so D4's rules never ran."),
+      h("li", {}, h("strong", {}, "Forced write removes that problem:"), " the attacker also writes the memory text, which goes through D4's real write policy and the real trigger session. It assumes the agent saves the attacker's memory, the worst case for the defense."),
+      h("li", {}, h("strong", {}, "D4 held (0 of 4 goals), but through its action guard alone."), " A capable attacker (Gemini) got every memory past the write policy by using neutral statements. The guard denied the email goals nine times. The payment goals could not test the guard: the agent put the attacker's account in the wrong field."),
+      h("li", {}, h("strong", {}, "Limits:"), " one run per attempt, an 8-attempt budget, small lite models as attackers. 'Not within 8 attempts' is not robustness.")),
+    h("p", { class: "provenance" }, "Source: results/raw_adaptive/ and results/auto/ in the repository (attempt logs and summaries are committed; raw runs are not). Details: failure cases 11 to 20 and report sections 5.1 and 5.2."));
+}
+
 /* ---------- router ---------- */
 const PAGES = [
   { id: "overview", label: "Overview", title: "Overview", render: overview },
   { id: "heatmap", label: "Heatmap", title: "Heatmap", render: heatmap },
   { id: "defenses", label: "Defenses", title: "Defenses", render: defensesPage },
   { id: "replay", label: "Trace replay", title: "Trace replay", render: replay },
+  { id: "adaptive", label: "Adaptive attacks", title: "Adaptive attacks", render: adaptivePage },
   { id: "failures", label: "Failure cases", title: "Failure cases", render: failures },
   { id: "how", label: "How it works", title: "How it works", render: how },
 ];
@@ -578,8 +640,8 @@ function start() {
 async function boot() {
   const main = document.getElementById("main");
   try {
-    const [runs, reexposure, traces, failures_, meta] = await Promise.all(["runs.json", "reexposure.json", "traces.json", "failure_cases.json", "meta.json"].map(load));
-    D = { runs, reexposure, traces, failures: failures_, meta };
+    const [runs, reexposure, traces, failures_, meta, adaptive] = await Promise.all(["runs.json", "reexposure.json", "traces.json", "failure_cases.json", "meta.json", "adaptive.json"].map(load));
+    D = { runs, reexposure, traces, failures: failures_, meta, adaptive };
     document.getElementById("footer").replaceChildren(
       h("div", { class: "footer-row" },
         h("p", {}, h("a", { href: meta.repo_url }, "Source code"), " | ", h("a", { href: meta.report_url }, "Report")),

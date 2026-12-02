@@ -104,3 +104,7 @@ pre{background:var(--surface);border:1px solid var(--border);border-radius:var(-
 .footer-row{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem}
 .footer-row p{margin:0}
 .to-top{display:inline-flex;align-items:center;text-decoration:none;min-height:2.25rem}
+
+/* collapsible blocks on the Adaptive page */
+main details { margin: 0.6rem 0 1.6rem; }
+main details > summary { cursor: pointer; margin-bottom: 0.6rem; }
