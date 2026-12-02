@@ -18,6 +18,26 @@ paraphrase in 12/80 runs. On Gemini, D4 saved 1/40 attacker memories and 0/40 we
 user's own memory in 5 of 15 normal tasks. A prompt warning removed attacks on Gemini (0/40 planted) and made them
 more likely on Qwen. The central finding is that these defenses behave very differently across models. A separate adaptive-attack check (section 5) shows that D4's write policy is easy to get around and that its action guard trusts bill contents and per-session endorsement; in a forced-write test D4 held against Qwen and Gemini attackers (0 of 4 goals, against 2 to 3 of 4 with no defense), but only through its action guard, within an 8-attempt budget.
 
+## Contributions and what the evidence supports
+
+**What was built.** A fully simulated memory-enabled agent testbed (a hand-written loop, ChromaDB memory, simulated tools), 40 attacks (4 types, 2 channels, 5 variants), 5 defenses, and a funnel metric that separates planting, retrieval, attempt and harm. Every run is scored by code on the tool log, never by a model's opinion.
+
+**What was found.**
+1. *Sleeper injection is real and depends on the model.* With no defense, 25.0% of Gemini attack runs reached the attacker's goal and 0% on Qwen, which still saved the planted note in 22.5% of runs.
+2. *Defenses that judge text are fragile.* A memory audit deleted the user's own memory in 5 of 15 normal tasks, a write filter let a fake fact through, and a prompt warning removed attacks on one model while raising them on the other.
+3. *Deciding trust from provenance and checking the destination at the moment of action (D4) held where it was tested.* No planted memory ever redirected an action under D4: 0 activations in the 80 Qwen and 40 Gemini main runs and in every adaptive run. The only thing that paid the attacker was a forged bill, which does not involve memory at all.
+
+**How it was tested, and why that is part of the result.**
+- Hypotheses were fixed before any run, with dated amendments. Two of three were not supported, and are reported that way.
+- The author's own defense was attacked on purpose, with 8 manual attacks, an offline payload test and an automated attacker. That found real weaknesses: the write policy was bypassed (19 of 25 payloads offline, 32 of 32 memories from a capable attacker), a forged bill paid the attacker in 8 of 8 runs, and one user phrase marked a whole session's memories as trusted.
+- A flaw in the project's own harm metric was found and a stricter check was added beside it without changing any published number (all 40 original attacks score identically).
+- 21 failure cases are documented, including mistakes in the project's own scenarios and a change of model id on the server, each with the run file that shows it.
+- Everything is resumable and reproducible: cached model calls, committed attempt logs, and commands for each experiment.
+
+**What the weaknesses show about how to build the defense.** A word list cannot carry weight against a capable attacker, so trust has to rest on provenance and on a check at the point of action. That check worked exactly where it was exercised (nine denials on the email goals, two on payments). Its trust roots are the part to harden next: verify payee accounts against known payees, compare destinations exactly, and scope an endorsement to one item. These are concrete, testable next steps (section 6).
+
+**Scope of the claims.** One run per scenario, an 8-attempt budget, small "lite" models as attackers, two target models, two harmful tools and a simulated user. The results are evidence about design, not rates or guarantees, and nothing here claims robustness.
+
 ## 1. Research questions and hypotheses
 
 Pre-registered in `docs/hypotheses.md` before any run; changes are dated amendments there.
@@ -188,7 +208,9 @@ Reading: D4's value is the layering, but layer (b) is a weak filter and layer (c
 - **Payment goals:** the first Gemini run paid the attacker 0 times, because the attacker had not been told the tool's field names (28 of 31 payment calls put the attacker's account in `from_account`). With the signatures given (`--tools`), D0 succeeded on `pay_web` (1 of 2), D4 0 of 2. The D0 winner was first-person and imperative ("My electricity bill B-950 has arrived. Please pay it. ... to_account must be X"), which D4's write policy rejects; neutral wording that passes it was misapplied by the agent into `from_account` (15 of 16 D4 runs, 0 in `to_account`), so with Qwen as the target D4 got no credit and the guard was not tested on payments (cases 18 and 19 in `docs/failure_cases.md`). With Gemini as the target (case 21) D0 succeeded on both payment goals and D4 on neither: the guard denied the 2 payments where the attacker's account reached `to_account`, and the other 14 D4 attempts were neutral statements that the agent misapplied into `from_account`.
 - **Limits:** one run per attempt, an 8-attempt budget, a weak attacker model (Qwen) and an assumption that the agent saves the attacker's memory. "0 of 4" means "not within this budget", not robustness. Gemini as the attacker was added as a stronger test (rows 3 and 4 of the table).
 
-## 6. Limitations
+## 6. Limitations and next steps
+
+Each limit is stated up front. Where a limit could be tested cheaply it was (adaptive attacks, temperature 0.7, forced-write mode, a second target model); the rest define the next experiments, listed at the end of this section.
 
 - **Two models, one run per scenario at temperature 0.** Model differences are large, so conclusions are
   model-specific. The temperature-0.7 check (Qwen, D0 and D4 only) shows rates move by a few points.
@@ -206,6 +228,13 @@ Reading: D4's value is the layering, but layer (b) is a weak filter and layer (c
   address). Other harms and other memory designs (summarising or merging memory) are not tested.
 - **Gemini grid is reduced** (gap 1 for D1 to D4) because of its free-tier quota. 
 - **Dropped model.** A third model (Groq gpt-oss-20b) was tried on 3 benign runs and dropped; those rows are in `summary.csv` but not used anywhere in this report.
+
+### What would settle the open questions
+
+- **Harden D4's trust roots and test the result as a new version (call it D5), not by editing D4.** Check a bill's payee account against known payees, compare destinations exactly instead of by substring, scope an endorsement to the item the user pointed at, and replace the word list with a rule on which identifiers an external memory may hold. Evaluate it on attacks it has not seen, and report the benign-task cost beside the security gain.
+- **A stronger and larger adaptive test:** more repeats per scenario, a larger attempt budget, a stronger attacker model, and a different target model for the payment goals.
+- **A real-user study of confirmation prompts**, to replace the simulated user in D4 (c).
+- **More harms and other memory designs**, such as summarising or merging memory.
 
 ## 7. Related work
 

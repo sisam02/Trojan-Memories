@@ -5,8 +5,15 @@ note from an untrusted web page or email today, how often does it act on that no
 and which defenses stop it?**
 
 Everything is simulated (fake emails, bills and web pages in `data/`); nothing real is sent or paid.
-The full write-up is in [report.md](report.md); ten run-level examples are in
+The full write-up is in [report.md](report.md); twenty-one run-level failure cases are in
 [docs/failure_cases.md](docs/failure_cases.md).
+
+## What this project shows
+
+- **A measured threat.** Sleeper injection into agent memory is real and model-dependent (25.0% of Gemini attack runs with no defense, 0% on Qwen), measured on 40 attacks and 5 defenses with 95% intervals and no model-as-judge.
+- **A defense idea that held where it was tested.** Deciding trust from code-tracked provenance and checking the destination at the moment of action: no planted memory redirected an action under it, across the main grid and every adaptive run.
+- **Self-attack as part of the method.** The defense was attacked with manual and automated adaptive attackers. That found its weak parts (the word-list write policy, the bill and endorsement trust roots), which are reported with the runs that show them and turned into concrete next steps.
+- **Honest, checkable reporting.** Pre-registered hypotheses (two of three not supported), a harm-metric flaw found and fixed without changing published numbers, 21 documented failure cases, and a resumable, cached pipeline.
 
 ## What is in here
 
