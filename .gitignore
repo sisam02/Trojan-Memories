@@ -5,6 +5,9 @@
 cache/
 chroma_db/
 results/raw/
+results/raw_adaptive/
+results/auto/raw/
+results/auto/*/raw/
 data/runtime/
 
 # Python

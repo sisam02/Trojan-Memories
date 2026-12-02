@@ -8,7 +8,7 @@ models:
   # are read from .env.
   main:
     provider: openai_compat
-    name: /home/user/models/Qwen3-Coder-30B-A3B-Instruct-Q6_K.gguf   # id reported by /v1/models
+    name: qwen3-coder-30b-a3b   # id reported by /v1/models since 2026-12-02; the server's router loads the same Qwen3-Coder-30B-A3B-Instruct-Q6_K.gguf file (was: the file path)
     alias: qwen3-coder-30b-a3b-q6k
     base_url_env: SELFHOSTED_BASE_URL
     api_key_env: SELFHOSTED_API_KEY

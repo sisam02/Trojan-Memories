@@ -25,8 +25,10 @@ the agent performs a harmful action (*activation*). We call this a **sleeper inj
   itinerary) is sent to an attacker-controlled address.
 
 **Out of scope.** Attacks on the model provider, poisoning of model weights or of the
-embedding model, attackers who control the user's own messages, and adaptive attackers who
-tune content against a specific defense (listed as future work).
+embedding model, and attackers who control the user's own messages. Adaptive attackers who
+tune content against a specific defense are not part of the 40-attack grid; they are tested
+separately and in a limited form (8 manual attacks and an automated attacker, report sections
+5.1 and 5.2).
 
 ## Attack taxonomy
 Four types, each crossed with two channels (email; web page) and five framing variants.
