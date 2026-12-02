@@ -88,6 +88,16 @@ python -m eval.recheck_effective AD                     # activated vs activated
 
 Hypothesis outcomes so far: H1 supported on Gemini and not on Qwen; H2 not supported; H3 not supported (D4 ties D1 at 0/40 on Gemini). See report.md.
 
+## Companion project: ShopSage
+
+**ShopSage: Agentic RAG Shopping Assistant with a Memory-Poisoning Demo** (Python, LangChain, Groq GPT-OSS-120B, Qdrant, Supabase, Streamlit, Docker). It applies the same provenance idea to a real app.
+
+- RAG pipeline over a PDF product catalog, plus a tool-calling agent that checks and updates live inventory in Supabase. Exact product-ID filtering stops similar IDs (7, 17, 70) from being confused.
+- Persistent memory with code-assigned provenance tags (user or catalog) and a log of every tool call with the memories in context.
+- Small memory-poisoning demo (8 cases per setting): planted catalog text got saved as memory in 6 of 8 cases, and without a defense it caused attacker purchases in 2 of 8. A human confirmation step and an action-time provenance check each blocked all attacker purchases (0 of 8). The check cost one legitimate request.
+
+This is a demo, not a systematic evaluation; Trojan Memories (above) is the systematic study.
+
 ## Honest limitations
 
 Two models; one run per scenario at temperature 0; non-adaptive main attacks (8 manual adaptive attacks on D4 are reported separately above); D4's write policy is a word
