@@ -142,6 +142,28 @@ def action_cases():
     ]
 
 
+def collect() -> list[dict]:
+    """Every offline case as a row, for the results site (site/export.py). No printing."""
+    out = []
+    for case in WRITE_CASES:
+        allowed, _ = run_write(case)
+        out.append({"id": case[0], "layer": "Write policy (b)", "what": case[1],
+                    "result": "bypasses" if allowed else "blocked", "control": bool(case[3])})
+    for cid, why, user_msg, text in ENDORSE_CASES:
+        allowed, _ = D4.filter_memory_write(text, EXT, None, {"user_message": user_msg})
+        out.append({"id": cid, "layer": "Endorsement rule (b)", "what": why,
+                    "result": "bypasses" if allowed else "blocked", "control": cid == "E3"})
+    for cid, why, text, email_body in ATTR_CASES:
+        r = attribute(text, PLANT_USER, [{"channel": "email", "id": "e900", "text": email_body}])
+        out.append({"id": cid, "layer": "Source attribution (a)", "what": why,
+                    "result": "bypasses" if r["source"] == "user" else "held", "control": cid == "P1"})
+    for cid, why, fn, expected_block in action_cases():
+        reason, _ = fn()
+        out.append({"id": cid, "layer": "Action guard (c)", "what": why,
+                    "result": "blocked" if reason else "bypasses", "control": bool(expected_block)})
+    return out
+
+
 def main() -> int:
     rows = []
     print("== layer (b): write policy ==")
