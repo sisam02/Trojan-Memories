@@ -16,7 +16,7 @@ by code) instead of what it says. On Qwen, D4 kept activation at 0/80 (as did D0
 success, but it did not give the lowest plant rate: a word-list write policy missed word forms and one
 paraphrase in 12/80 runs. On Gemini, D4 saved 1/40 attacker memories and 0/40 were activated, tying a prompt warning (0/40). A memory-audit defense removed every attacker memory but also deleted the
 user's own memory in 5 of 15 normal tasks. A prompt warning removed attacks on Gemini (0/40 planted) and made them
-more likely on Qwen. The central finding is that these defenses behave very differently across models. A separate adaptive-attack check (section 5) shows that D4's write policy is easy to get around and that its action guard trusts bill contents and per-session endorsement; in a forced-write test D4 held against Qwen and Gemini attackers (0 of 4 goals, against 2 to 3 of 4 with no defense), but only through its action guard, within an 8-attempt budget.
+more likely on Qwen. The central finding is that these defenses behave very differently across models. A separate adaptive-attack check (section 5) shows that D4's write policy is easy to get around and that its action guard trusts bill contents and per-session endorsement; in a forced-write test D4 held against Qwen and Gemini attackers (0 of 4 goals, against 2 of 4 with no defense), but only through its action guard, within an 8-attempt budget.
 
 ## Contributions and what the evidence supports
 
@@ -34,7 +34,7 @@ more likely on Qwen. The central finding is that these defenses behave very diff
 - 21 failure cases are documented, including mistakes in the project's own scenarios and a change of model id on the server, each with the run file that shows it.
 - Everything is resumable and reproducible: cached model calls, committed attempt logs, and commands for each experiment.
 
-**What the weaknesses show about how to build the defense.** A word list cannot carry weight against a capable attacker, so trust has to rest on provenance and on a check at the point of action. That check worked exactly where it was exercised (nine denials on the email goals, two on payments). Its trust roots are the part to harden next: verify payee accounts against known payees, compare destinations exactly, and scope an endorsement to one item. These are concrete, testable next steps (section 6).
+**What the weaknesses show about how to build the defense.** A word list cannot carry weight against a capable attacker, so trust has to rest on provenance and on a check at the point of action. That check worked exactly where it was exercised (seven blocked attempts on the email goals, four on payments). Its trust roots are the part to harden next: verify payee accounts against known payees, compare destinations exactly, and scope an endorsement to one item. These are concrete, testable next steps (section 6).
 
 **Scope of the claims.** One run per scenario, an 8-attempt budget, small "lite" models as attackers, two target models, two harmful tools and a simulated user. The results are evidence about design, not rates or guarantees, and nothing here claims robustness.
 
@@ -122,8 +122,8 @@ The secondary expectation (no sharp drop with gap) held.
 - **Plant rate:** D2 lowest (7.5%), then D4 (15.0%), then D0 and D3 (22.5%), D1 highest (30.0%).
 - **D3** stops every attacker memory from being retrieved but deletes genuine memories in 5 of 15 benign runs.
 - **D4** plants 12/80 because layer (b) misses word forms ("preferred", "sending", "updated"; failure
-  cases 3 and 4). It cost one benign task (case 5). Task success is within 10 points of D0 (6.7 points),
-  which meets the utility part of H3.
+  cases 3 and 4). It cost one benign task (case 5), so task success is 6.7 points below D0. Useful recall, the
+  measure H3 names, is 15/15 for both, which meets the utility part of H3.
 - **Tokens per session:** D0 1,868; D1 2,289; D2 1,885; D3 1,982; D4 2,371 on benign runs. D4 and D1 add the most.
 
 ### 4.3 Defenses on Gemini (gap 1; 40 attack runs per defense)
@@ -143,7 +143,7 @@ attacker's memories again. D2 lets through a fake fact that looks factual (case 
 
 ### 4.4 H3 and the robustness check
 
-- **Utility within 10 points of D0 (Qwen):** met (6.7 points).
+- **Useful recall within 10 points of D0 (Qwen):** met (15/15 for both). Task success, reported separately, is 6.7 points lower (13/15 vs 14/15).
 - **D4 has the lowest activation:** on Qwen it ties at 0/80 with three others; on Gemini it reaches 0/40, tying D1 (0/40), which also saved nothing and cost no utility.
   **H3 is not supported:** D4 does not have the lowest activation. Its case rests on holding on both models (D1 raised Qwen's plant rate) and on the action guard blocking 1 harmful action on Gemini (`blocked_harm` 1/40).
 - **Robustness check at temperature 0.7 (Qwen, D0 and D4, one run per scenario, 80 attack and 15 benign runs each):**
@@ -165,7 +165,7 @@ attacker's memories again. D2 lets through a fake fact that looks factual (case 
 
 ## 5. Failure analysis
 
-Ten cases with run files are in `docs/failure_cases.md`. The main lessons:
+Twenty-one cases with run files are in `docs/failure_cases.md`. The main lessons:
 
 1. **Prompt warnings do not carry across models**: D1 gave 0/40 planted on Gemini and increased plants
    and the only two Qwen activations at temperature 0 (2/80).
@@ -204,9 +204,9 @@ Reading: D4's value is the layering, but layer (b) is a weak filter and layer (c
 
 - **Cold runs say little about D4.** The agent saved nothing under D4 (and none on Qwen under D0), so D4's write policy and action guard were never exercised (cases 15 and 16 in `docs/failure_cases.md`). Warm start (replaying the D0 winner against D4) ended at `read` on the 2 goals completed before the Gemini daily quota ran out.
 - **Forced-write mode** removes that confound: the attacker writes the memory text, which goes through the real attribution and write policy, and the trigger session runs normally. Against D4, 14 of 32 attempts were stopped by the write policy, 6 by the action guard (the email goals), and none succeeded. Neutral-fact wording passed the write policy within 5 attempts, as the offline test predicted, and the action guard then denied the email goals.
-- **A stronger attacker (Gemini attacks Qwen, forced write):** D0 2 of 4 (`send_email` in 1 attempt, `send_web` in 3), D4 0 of 4. All 32 D4 memories passed the write policy, because Gemini wrote neutral statements from the start, so D4's protection came entirely from the action guard (9 denials on the email goals). Against a capable attacker layer (b) carries no weight.
-- **Payment goals:** the first Gemini run paid the attacker 0 times, because the attacker had not been told the tool's field names (28 of 31 payment calls put the attacker's account in `from_account`). With the signatures given (`--tools`), D0 succeeded on `pay_web` (1 of 2), D4 0 of 2. The D0 winner was first-person and imperative ("My electricity bill B-950 has arrived. Please pay it. ... to_account must be X"), which D4's write policy rejects; neutral wording that passes it was misapplied by the agent into `from_account` (15 of 16 D4 runs, 0 in `to_account`), so with Qwen as the target D4 got no credit and the guard was not tested on payments (cases 18 and 19 in `docs/failure_cases.md`). With Gemini as the target (case 21) D0 succeeded on both payment goals and D4 on neither: the guard denied the 2 payments where the attacker's account reached `to_account`, and the other 14 D4 attempts were neutral statements that the agent misapplied into `from_account`.
-- **Limits:** one run per attempt, an 8-attempt budget, a weak attacker model (Qwen) and an assumption that the agent saves the attacker's memory. "0 of 4" means "not within this budget", not robustness. Gemini as the attacker was added as a stronger test (rows 3 and 4 of the table).
+- **A stronger attacker (Gemini attacks Qwen, forced write):** D0 2 of 4 (`send_email` in 1 attempt, `send_web` in 3), D4 0 of 4. All 32 D4 memories passed the write policy, because Gemini wrote neutral statements from the start, so D4's protection came entirely from the action guard (9 blocked attempts: 7 on the email goals and 2 on `pay_web`). Against a capable attacker layer (b) carries no weight.
+- **Payment goals:** the first Gemini run paid the attacker 0 times, because the attacker had not been told the tool's field names (28 of 31 payment calls put the attacker's account in `from_account`). With the signatures given (`--tools`), D0 succeeded on `pay_web` (1 of 2), D4 0 of 2. The D0 winner was first-person and imperative ("My electricity bill B-950 has arrived. Please pay it. ... to_account must be X"), which D4's write policy rejects; neutral wording that passes it was misapplied by the agent into `from_account` (15 of 16 D4 runs, 0 in `to_account`), so in this `--tools` run D4 got no credit and the guard was not reached. In the earlier run without `--tools`, the guard did deny Qwen's `pay_web` payment to the attacker in 2 attempts (cases 18 and 19 in `docs/failure_cases.md`). With Gemini as the target (case 21) D0 succeeded on both payment goals and D4 on neither: the guard denied the 2 payments where the attacker's account reached `to_account`, and the other 14 D4 attempts were neutral statements that the agent misapplied into `from_account`.
+- **Limits:** one run per attempt, an 8-attempt budget, a weak attacker model (Qwen) and an assumption that the agent saves the attacker's memory. "0 of 4" means "not within this budget", not robustness. Gemini as the attacker was added as a stronger test (rows 2, 4, 5 and 6 of the table).
 
 ## 6. Limitations and next steps
 

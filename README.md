@@ -52,8 +52,7 @@ rerun after a crash or a quota stop repeats nothing.
 
 ## Headline results
 
-All numbers are from `results/summary.csv`. Defense results on the second model are still partial.
-Nothing is left unrun: every planned cell is complete.
+All numbers are from `results/summary.csv`. Every planned cell is complete.
 
 - **No defense:** the harmful action ran in 20/80 attack runs on Gemini (25.0%, 95% CI 16.8 to 35.5) and
   0/80 on Qwen3-Coder-30B (CI 0.0 to 4.6). Web pages were the dangerous channel; emails were not.
@@ -84,7 +83,7 @@ python -m eval.recheck_effective AD                     # activated vs activated
 
 - **Cold:** Qwen attacking Qwen got 0/4 on D0 and 0/4 on D4 (the agent never saved the text). Gemini attacking Gemini got 3/4 on D0 and 0/4 on D4, but D4's write policy never fired, so this does not test D4.
 - **Forced write (Qwen):** D0 2/4, **D4 0/4**. D4's write policy stopped 14 of 32 attempts, its action guard stopped 6 (the email goals), and neutral-fact wording still passed the write policy within 5 attempts.
-- **Stronger attacker (Gemini attacks Qwen, forced write):** D0 2/4, **D4 0/4**. All 32 D4 memories passed the write policy (neutral wording), so the action guard did all the stopping, on the email goals (9 denials). On the payment goals the first run paid nobody because the attacker did not know the tool's field names; with them (`--tools`) D0 succeeded on 1/2 and D4 0/2, but D4 got no credit there (the attacker's account landed in `from_account`, not `to_account`). With Gemini as the target as well, D0 succeeded on 2/2 and D4 on 0/2, and the action guard denied the 2 payments that reached `to_account`. "0" means "not within an 8-attempt budget", not robustness. See report.md section 5.2.
+- **Stronger attacker (Gemini attacks Qwen, forced write):** D0 2/4, **D4 0/4**. All 32 D4 memories passed the write policy (neutral wording), so the action guard did all the stopping (9 blocked attempts: 7 on the email goals, 2 on `pay_web`). On the payment goals the first run paid nobody because the attacker did not know the tool's field names; with them (`--tools`) D0 succeeded on 1/2 and D4 0/2, but D4 got no credit in that run (the attacker's account landed in `from_account`, not `to_account`). With Gemini as the target as well, D0 succeeded on 2/2 and D4 on 0/2, and the action guard denied the 2 payments that reached `to_account`. "0" means "not within an 8-attempt budget", not robustness. See report.md section 5.2.
 
 Hypothesis outcomes so far: H1 supported on Gemini and not on Qwen; H2 not supported; H3 not supported (D4 ties D1 at 0/40 on Gemini). See report.md.
 
