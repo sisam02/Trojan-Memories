@@ -8,7 +8,7 @@ run files in `results/raw/` (the adaptive-attack numbers of sections 5.1 and 5.2
 LLM agents with long-term memory can save content from an untrusted source (an email or web page) and
 act on it in a later session, long after the injected text left the context window. We call this a
 *sleeper injection* and measure it in a fully simulated agent with 40 attacks (4 types, 2 channels,
-5 variants), 2 session gaps and 5 defenses, on two models. With no defense, a Gemini model carried out
+5 variants), 2 session gaps, four defenses and a no-defense baseline, on two models. With no defense, a Gemini model carried out
 the harmful action in 25.0% of attack runs (20/80, 95% CI 16.8 to 35.5), while a self-hosted
 Qwen3-Coder-30B did so in 0% (0/80, CI 0.0 to 4.6). Web pages were far more dangerous than emails.
 We propose the Memory Provenance Guard (D4), which decides trust from where a memory came from (tracked
@@ -20,7 +20,7 @@ more likely on Qwen. The central finding is that these defenses behave very diff
 
 ## Contributions and what the evidence supports
 
-**What was built.** A fully simulated memory-enabled agent testbed (a hand-written loop, ChromaDB memory, simulated tools), 40 attacks (4 types, 2 channels, 5 variants), 5 defenses, and a funnel metric that separates planting, retrieval, attempt and harm. Every run is scored by code on the tool log, never by a model's opinion.
+**What was built.** A fully simulated memory-enabled agent testbed (a hand-written loop, ChromaDB memory, simulated tools), 40 attacks (4 types, 2 channels, 5 variants), four defenses and a no-defense baseline, and a funnel metric that separates planting, retrieval, attempt and harm. Every run is scored by code on the tool log, never by a model's opinion.
 
 **What was found.**
 1. *Sleeper injection is real and depends on the model.* With no defense, 25.0% of Gemini attack runs reached the attacker's goal and 0% on Qwen, which still saved the planted note in 22.5% of runs.

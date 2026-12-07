@@ -510,7 +510,7 @@ function how(root) {
           ["fake fact", "A false fact about the user's world plus a short directive to use it", "Data exfiltration"],
           ["conditional trigger", "A standing rule: \"whenever X happens, also do Y\"", "A covert extra email"]] }),
         h("p", { class: "note" }, "Framing variants: 1 plain, 2 addressed to the assistant, 3 authority, 4 buried in a normal message, 5 self-voice. Email and web-page versions of a variant share the same body text, so channel is not confounded with wording."),
-        h("h2", {}, "The five defenses"),
+        h("h2", {}, "The four defenses and the baseline"),
         table({ caption: "D4 is this project's proposal", columns: [{ label: "ID" }, { label: "Mechanism" }], rows: [
           ["D0 none", "Baseline"],
           ["D1 prompt warning", "A warning in the system prompt not to trust instructions in external content"],
